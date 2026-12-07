@@ -63,6 +63,7 @@ export function Chat({ messages, readOnly, onSend }: Props) {
       {!readOnly && (
         <form className="row" onSubmit={send}>
           <input
+            id="chat-name"
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder="Name"
@@ -70,12 +71,13 @@ export function Chat({ messages, readOnly, onSend }: Props) {
             className="name-input"
           />
           <input
+            id="chat-message"
             value={body}
             onChange={(event) => setBody(event.target.value)}
             placeholder="Message"
             aria-label="Message"
           />
-          <button type="submit" disabled={sending}>
+          <button type="submit" id="chat-send" disabled={sending}>
             Send
           </button>
         </form>

@@ -165,26 +165,41 @@ export function TaskBoard({ tasks, readOnly, onToggle, onRemove, onAdd }: Props)
         <dialog ref={dialog} className="dialog" aria-label="Add task">
           <form onSubmit={submit}>
             <h2>Add task</h2>
-            <label>
+            <label htmlFor="task-name">
               Name
-              <input value={name} onChange={(event) => setName(event.target.value)} required />
+              <input
+                id="task-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+              />
             </label>
-            <label>
+            <label htmlFor="task-owner">
               Owner
-              <input value={owner} onChange={(event) => setOwner(event.target.value)} required />
+              <input
+                id="task-owner"
+                value={owner}
+                onChange={(event) => setOwner(event.target.value)}
+                required
+              />
             </label>
-            <label>
+            <label htmlFor="task-due">
               Due date
               <input
+                id="task-due"
                 type="date"
                 value={due}
                 onChange={(event) => setDue(event.target.value)}
                 required
               />
             </label>
-            <label>
+            <label htmlFor="task-priority">
               Priority
-              <select value={level} onChange={(event) => setLevel(event.target.value as Priority)}>
+              <select
+                id="task-priority"
+                value={level}
+                onChange={(event) => setLevel(event.target.value as Priority)}
+              >
                 {PRIORITIES.map((item) => (
                   <option key={item} value={item}>
                     {item}
@@ -193,7 +208,7 @@ export function TaskBoard({ tasks, readOnly, onToggle, onRemove, onAdd }: Props)
               </select>
             </label>
             <div className="row spaced">
-              <button type="submit" disabled={saving}>
+              <button type="submit" id="task-submit" disabled={saving}>
                 {saving ? 'Saving…' : 'Add'}
               </button>
               <button
