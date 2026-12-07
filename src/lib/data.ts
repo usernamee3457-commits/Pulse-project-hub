@@ -3,12 +3,26 @@ import type { HubData, Message, NewTask, Priority, StorageMode, Task, VideoLink 
 import { dayOffset } from './date';
 
 /**
- * The hub talks to the shared Supabase tables when the project keys are present,
- * otherwise it keeps the same shape in this browser's local storage.
+ * Where the hub's tasks, chat and video links live.
+ *
+ * 1. `cloud`  — Supabase keys are configured: the shared tables hold the data
+ *               and push changes to every open device in realtime.
+ * 2. `server` — no keys, but this app's own Node server answers /api/hub, so
+ *               every device that opens the hub sees the same tasks, chat and
+ *               video links.
+ * 3. `local`  — neither is available (static host): the same shape is kept in
+ *               this browser's local storage.
  */
-export const storageMode: StorageMode = cloudConfigured ? 'cloud' : 'local';
+
+let mode: StorageMode = cloudConfigured ? 'cloud' : 'server';
+
+/** Current mode. Can downgrade to `local` if the API turns out to be missing. */
+export function currentMode(): StorageMode {
+  return mode;
+}
 
 const LS_KEY = 'pulse_hub_v1';
+const POLL_MS = 5000;
 
 const listeners = new Set<() => void>();
 function emit() {
@@ -36,6 +50,10 @@ interface VideoRow {
   id: string;
   url: string | null;
   created_at: string;
+}
+
+interface HubPayload extends HubData {
+  revision: number;
 }
 
 function asPriority(value: string | null | undefined): Priority {
@@ -95,11 +113,7 @@ function readLocal(): HubData {
       return initial;
     }
     const parsed = JSON.parse(raw) as Partial<HubData>;
-    return {
-      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-      messages: Array.isArray(parsed.messages) ? parsed.messages : [],
-      videos: Array.isArray(parsed.videos) ? parsed.videos : [],
-    };
+    return normalizeHub(parsed);
   } catch {
     return { tasks: [], messages: [], videos: [] };
   }
@@ -112,6 +126,20 @@ function writeLocal(data: HubData) {
     /* storage may be full or blocked; the UI still updates in memory */
   }
   emit();
+}
+
+function normalizeHub(input: Partial<HubData> | null | undefined): HubData {
+  return {
+    tasks: Array.isArray(input?.tasks) ? (input.tasks as Task[]) : [],
+    messages: Array.isArray(input?.messages) ? (input.messages as Message[]) : [],
+    videos: Array.isArray(input?.videos) ? (input.videos as VideoLink[]) : [],
+  };
+}
+
+function localMutate(mutate: (data: HubData) => void) {
+  const data = readLocal();
+  mutate(data);
+  writeLocal(data);
 }
 
 async function loadCloud(): Promise<HubData> {
@@ -131,14 +159,109 @@ async function loadCloud(): Promise<HubData> {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* App server store                                                    */
+/* ------------------------------------------------------------------ */
+
+/** Revision the next write is based on, so a stale save is rejected. */
+let serverRevision = 0;
+
+const NO_STORE =
+  'This host has no shared store, so tasks, chat and video links stay in this browser.';
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      cache: 'no-store',
+    });
+  } catch {
+    throw new Error('The shared hub is unreachable.');
+  }
+
+  if (response.status === 404 || response.status === 405 || response.status === 501) {
+    mode = 'local';
+    throw new Error(NO_STORE);
+  }
+  if (!response.ok) {
+    throw new Error(`The shared hub responded ${response.status}.`);
+  }
+
+  try {
+    return (await response.json()) as T;
+  } catch {
+    mode = 'local';
+    throw new Error(NO_STORE);
+  }
+}
+
+async function serverLoad(): Promise<HubData> {
+  const payload = await requestJson<HubPayload>('/api/hub');
+  serverRevision = Number(payload.revision) || 0;
+  return normalizeHub(payload);
+}
+
+/**
+ * Reads the shared snapshot, applies one change and writes it back. A rejected
+ * write means another device saved first, so the change is re-applied once to
+ * the fresh copy instead of overwriting that device's work.
+ */
+async function serverMutate(mutate: (data: HubData) => void): Promise<void> {
+  let conflict = false;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const data = await serverLoad();
+    mutate(data);
+
+    const response = await fetch('/api/hub', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({ ...data, baseRevision: serverRevision }),
+    });
+
+    if (response.status === 409) {
+      conflict = true;
+      continue;
+    }
+    if (response.status === 404 || response.status === 405 || response.status === 501) {
+      mode = 'local';
+      throw new Error(NO_STORE);
+    }
+    if (!response.ok) {
+      throw new Error(`The shared hub responded ${response.status}.`);
+    }
+
+    const payload = (await response.json()) as HubPayload;
+    serverRevision = Number(payload.revision) || serverRevision + 1;
+    emit();
+    return;
+  }
+
+  throw new Error(
+    conflict ? 'Another device saved at the same moment — please try again.' : 'That change could not be saved.',
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Reads and writes                                                    */
+/* ------------------------------------------------------------------ */
+
 export async function loadData(): Promise<HubData> {
-  if (storageMode === 'cloud') return loadCloud();
-  return readLocal();
+  if (mode === 'cloud') return loadCloud();
+  if (mode === 'local') return readLocal();
+  try {
+    return await serverLoad();
+  } catch (error) {
+    if (mode === 'local') return readLocal();
+    throw error;
+  }
 }
 
 export async function addTask(input: NewTask): Promise<void> {
   const sb = supabase;
-  if (sb) {
+  if (mode === 'cloud' && sb) {
     const { error } = await sb.from('pulse_tasks').insert({
       name: input.name,
       owner: input.owner,
@@ -150,87 +273,131 @@ export async function addTask(input: NewTask): Promise<void> {
     emit();
     return;
   }
-  const data = readLocal();
-  data.tasks.push({
-    id: uid(),
-    name: input.name,
-    owner: input.owner,
-    due: input.due,
-    priority: input.priority,
-    done: false,
-    createdAt: new Date().toISOString(),
+  if (mode === 'local') {
+    localMutate((data) => {
+      data.tasks.push({
+        id: uid(),
+        name: input.name,
+        owner: input.owner,
+        due: input.due,
+        priority: input.priority,
+        done: false,
+        createdAt: new Date().toISOString(),
+      });
+    });
+    return;
+  }
+  await serverMutate((data) => {
+    data.tasks.push({
+      id: uid(),
+      name: input.name,
+      owner: input.owner,
+      due: input.due,
+      priority: input.priority,
+      done: false,
+      createdAt: new Date().toISOString(),
+    });
   });
-  writeLocal(data);
 }
 
 export async function setTaskDone(id: string, done: boolean): Promise<void> {
   const sb = supabase;
-  if (sb) {
+  if (mode === 'cloud' && sb) {
     const { error } = await sb.from('pulse_tasks').update({ done }).eq('id', id);
     if (error) throw new Error(error.message);
     emit();
     return;
   }
-  const data = readLocal();
-  data.tasks = data.tasks.map((t) => (t.id === id ? { ...t, done } : t));
-  writeLocal(data);
+  if (mode === 'local') {
+    localMutate((data) => {
+      data.tasks = data.tasks.map((t) => (t.id === id ? { ...t, done } : t));
+    });
+    return;
+  }
+  await serverMutate((data) => {
+    data.tasks = data.tasks.map((t) => (t.id === id ? { ...t, done } : t));
+  });
 }
 
 export async function deleteTask(id: string): Promise<void> {
   const sb = supabase;
-  if (sb) {
+  if (mode === 'cloud' && sb) {
     const { error } = await sb.from('pulse_tasks').delete().eq('id', id);
     if (error) throw new Error(error.message);
     emit();
     return;
   }
-  const data = readLocal();
-  data.tasks = data.tasks.filter((t) => t.id !== id);
-  writeLocal(data);
+  if (mode === 'local') {
+    localMutate((data) => {
+      data.tasks = data.tasks.filter((t) => t.id !== id);
+    });
+    return;
+  }
+  await serverMutate((data) => {
+    data.tasks = data.tasks.filter((t) => t.id !== id);
+  });
 }
 
 export async function addMessage(author: string, body: string): Promise<void> {
   const sb = supabase;
-  if (sb) {
+  if (mode === 'cloud' && sb) {
     const { error } = await sb.from('pulse_messages').insert({ author, body });
     if (error) throw new Error(error.message);
     emit();
     return;
   }
-  const data = readLocal();
-  data.messages.push({ id: uid(), author, body, createdAt: new Date().toISOString() });
-  writeLocal(data);
+  if (mode === 'local') {
+    localMutate((data) => {
+      data.messages.push({ id: uid(), author, body, createdAt: new Date().toISOString() });
+    });
+    return;
+  }
+  await serverMutate((data) => {
+    data.messages.push({ id: uid(), author, body, createdAt: new Date().toISOString() });
+  });
 }
 
 export async function addVideo(url: string): Promise<void> {
   const sb = supabase;
-  if (sb) {
+  if (mode === 'cloud' && sb) {
     const { error } = await sb.from('pulse_videos').insert({ url });
     if (error) throw new Error(error.message);
     emit();
     return;
   }
-  const data = readLocal();
-  data.videos.push({ id: uid(), url, createdAt: new Date().toISOString() });
-  writeLocal(data);
+  if (mode === 'local') {
+    localMutate((data) => {
+      data.videos.push({ id: uid(), url, createdAt: new Date().toISOString() });
+    });
+    return;
+  }
+  await serverMutate((data) => {
+    data.videos.push({ id: uid(), url, createdAt: new Date().toISOString() });
+  });
 }
 
 export async function deleteVideo(id: string): Promise<void> {
   const sb = supabase;
-  if (sb) {
+  if (mode === 'cloud' && sb) {
     const { error } = await sb.from('pulse_videos').delete().eq('id', id);
     if (error) throw new Error(error.message);
     emit();
     return;
   }
-  const data = readLocal();
-  data.videos = data.videos.filter((v) => v.id !== id);
-  writeLocal(data);
+  if (mode === 'local') {
+    localMutate((data) => {
+      data.videos = data.videos.filter((v) => v.id !== id);
+    });
+    return;
+  }
+  await serverMutate((data) => {
+    data.videos = data.videos.filter((v) => v.id !== id);
+  });
 }
 
 export async function clearAll(): Promise<void> {
   const sb = supabase;
-  if (sb) {
+  if (mode === 'cloud' && sb) {
     const results = await Promise.all([
       sb.from('pulse_tasks').delete().not('id', 'is', null),
       sb.from('pulse_messages').delete().not('id', 'is', null),
@@ -241,15 +408,23 @@ export async function clearAll(): Promise<void> {
     emit();
     return;
   }
-  try {
-    localStorage.removeItem(LS_KEY);
-  } catch {
-    /* ignore */
+  if (mode === 'local') {
+    try {
+      localStorage.removeItem(LS_KEY);
+    } catch {
+      /* ignore */
+    }
+    emit();
+    return;
   }
-  emit();
+  await serverMutate((data) => {
+    data.tasks = [];
+    data.messages = [];
+    data.videos = [];
+  });
 }
 
-/** Local writes, cross-tab changes and (in cloud mode) database changes. */
+/** Local writes, other tabs, server polling or (in cloud mode) database changes. */
 export function subscribeToChanges(onChange: () => void): () => void {
   listeners.add(onChange);
   const onStorage = (event: StorageEvent) => {
@@ -259,16 +434,34 @@ export function subscribeToChanges(onChange: () => void): () => void {
 
   let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
   const sb = supabase;
-  if (sb) {
+  if (mode === 'cloud' && sb) {
     channel = sb
       .channel('pulse-hub')
       .on('postgres_changes', { event: '*', schema: 'public' }, () => onChange())
       .subscribe();
   }
 
+  let timer = 0;
+  if (mode === 'server') {
+    let lastRevision = -1;
+    timer = window.setInterval(() => {
+      void serverLoad()
+        .then(() => {
+          if (serverRevision !== lastRevision) {
+            lastRevision = serverRevision;
+            onChange();
+          }
+        })
+        .catch(() => {
+          /* keep what is on screen; a failed save shows its own error */
+        });
+    }, POLL_MS);
+  }
+
   return () => {
     listeners.delete(onChange);
     window.removeEventListener('storage', onStorage);
+    if (timer) window.clearInterval(timer);
     if (channel && sb) void sb.removeChannel(channel);
   };
 }
