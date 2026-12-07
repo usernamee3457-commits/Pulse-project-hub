@@ -59,11 +59,15 @@ const configScript = `<script>window.__PULSE_ENV__=${JSON.stringify(runtimeConfi
 /* -------------------------------------------------------------------------- */
 
 const DATA_DIR = (process.env.PULSE_DATA_DIR || join(tmpdir(), 'pulse-hub')).trim();
-const DATA_FILE = join(DATA_DIR, 'safety.json');
+const SAFETY_FILE = join(DATA_DIR, 'safety.json');
+const HUB_FILE = join(DATA_DIR, 'hub.json');
 const EVENT_LIMIT = 25;
+const HUB_LIMITS = { tasks: 500, messages: 300, videos: 100 };
+const MAX_MESSAGE = 1200;
 const DEFAULT_STATE = { ageBand: 'teen', strikes: 0, blockedUntil: null, removed: false };
 
 let store = null;
+let hubStore = null;
 let writeChain = Promise.resolve();
 
 function asBand(value) {
@@ -111,7 +115,7 @@ function sanitizeEvents(input) {
 async function loadStore() {
   if (store) return store;
   try {
-    const raw = await readFile(DATA_FILE, 'utf8');
+    const raw = await readFile(SAFETY_FILE, 'utf8');
     const parsed = JSON.parse(raw);
     store = {
       state: sanitizeState(parsed.state),
@@ -124,20 +128,27 @@ async function loadStore() {
   return store;
 }
 
-/** Writes the whole snapshot through a temp file so a crash cannot tear it. */
-function persist() {
-  const snapshot = JSON.stringify(store);
+/** Writes a whole snapshot through a temp file so a crash cannot tear it. */
+function writeSnapshot(file, snapshot) {
   writeChain = writeChain
     .then(async () => {
       await mkdir(DATA_DIR, { recursive: true });
-      const temp = `${DATA_FILE}.${process.pid}.tmp`;
+      const temp = `${file}.${process.pid}.tmp`;
       await writeFile(temp, snapshot, 'utf8');
-      await rename(temp, DATA_FILE);
+      await rename(temp, file);
     })
     .catch((error) => {
-      console.error('safety store write failed:', error instanceof Error ? error.message : error);
+      console.error('store write failed:', error instanceof Error ? error.message : error);
     });
   return writeChain;
+}
+
+function persist() {
+  return writeSnapshot(SAFETY_FILE, JSON.stringify(store));
+}
+
+function persistHub() {
+  return writeSnapshot(HUB_FILE, JSON.stringify(hubStore));
 }
 
 function sendJson(res, status, payload) {
@@ -219,6 +230,139 @@ async function handleSafetyApi(req, res, url) {
   return false;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Shared hub store: tasks, chat messages and video links                     */
+/*                                                                            */
+/* Same idea as the safety store: one snapshot for the whole hub so a task or  */
+/* message written on one device shows up on the others. Writes carry the      */
+/* revision they started from, so two devices saving at once cannot silently   */
+/* overwrite each other.                                                       */
+/* -------------------------------------------------------------------------- */
+
+function asId(value) {
+  return asText(value, 64) || randomUUID();
+}
+
+function asDateOnly(value) {
+  const text = asText(value, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : '';
+}
+
+function asPriority(value) {
+  return value === 'High' || value === 'Low' ? value : 'Medium';
+}
+
+function asUrl(value) {
+  const text = asText(value, 2000).trim();
+  return /^https?:\/\//i.test(text) ? text : '';
+}
+
+function sanitizeTasks(input) {
+  if (!Array.isArray(input)) return [];
+  return input
+    .slice(0, HUB_LIMITS.tasks)
+    .map((task) => {
+      const item = task && typeof task === 'object' ? task : {};
+      return {
+        id: asId(item.id),
+        name: asText(item.name, 160).trim(),
+        owner: asText(item.owner, 80).trim() || 'Unassigned',
+        due: asDateOnly(item.due),
+        priority: asPriority(item.priority),
+        done: Boolean(item.done),
+        createdAt: asIso(item.createdAt, new Date().toISOString()),
+      };
+    })
+    .filter((task) => task.name.length > 0);
+}
+
+function sanitizeMessages(input) {
+  if (!Array.isArray(input)) return [];
+  return input
+    .slice(0, HUB_LIMITS.messages)
+    .map((message) => {
+      const item = message && typeof message === 'object' ? message : {};
+      return {
+        id: asId(item.id),
+        author: asText(item.author, 80).trim() || 'Guest',
+        body: asText(item.body, MAX_MESSAGE),
+        createdAt: asIso(item.createdAt, new Date().toISOString()),
+      };
+    })
+    .filter((message) => message.body.trim().length > 0);
+}
+
+function sanitizeVideos(input) {
+  if (!Array.isArray(input)) return [];
+  return input
+    .slice(0, HUB_LIMITS.videos)
+    .map((video) => {
+      const item = video && typeof video === 'object' ? video : {};
+      return {
+        id: asId(item.id),
+        url: asUrl(item.url),
+        createdAt: asIso(item.createdAt, new Date().toISOString()),
+      };
+    })
+    .filter((video) => video.url.length > 0);
+}
+
+async function loadHub() {
+  if (hubStore) return hubStore;
+  try {
+    const parsed = JSON.parse(await readFile(HUB_FILE, 'utf8'));
+    hubStore = {
+      tasks: sanitizeTasks(parsed.tasks),
+      messages: sanitizeMessages(parsed.messages),
+      videos: sanitizeVideos(parsed.videos),
+      revision: asCount(parsed.revision, Number.MAX_SAFE_INTEGER) || 1,
+    };
+  } catch {
+    hubStore = { tasks: [], messages: [], videos: [], revision: 1 };
+  }
+  return hubStore;
+}
+
+async function handleHubApi(req, res, url) {
+  if (url.pathname !== '/api/hub') return false;
+  const current = await loadHub();
+
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    sendJson(res, 200, current);
+    return true;
+  }
+
+  if (req.method !== 'PUT') {
+    res.writeHead(405, { allow: 'GET, PUT' });
+    res.end('Method Not Allowed');
+    return true;
+  }
+
+  let body;
+  try {
+    body = await readJsonBody(req, 512 * 1024);
+  } catch {
+    sendJson(res, 400, { error: 'invalid body' });
+    return true;
+  }
+
+  // A stale write means another device saved first: hand back the fresh copy
+  // so the client re-applies its change instead of overwriting someone.
+  const base = Number(body.baseRevision);
+  if (Number.isFinite(base) && base !== current.revision) {
+    sendJson(res, 409, { error: 'revision conflict', ...current });
+    return true;
+  }
+
+  current.tasks = sanitizeTasks(body.tasks);
+  current.messages = sanitizeMessages(body.messages);
+  current.videos = sanitizeVideos(body.videos);
+  current.revision += 1;
+  await persistHub();
+  sendJson(res, 200, current);
+  return true;
+}
+
 async function serveIndex(res) {
   const html = await readFile(join(root, 'index.html'), 'utf8');
   res.writeHead(200, {
@@ -240,6 +384,7 @@ const server = createServer(async (req, res) => {
     }
 
     if (await handleSafetyApi(req, res, url)) return;
+    if (await handleHubApi(req, res, url)) return;
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { allow: 'GET, HEAD' });
