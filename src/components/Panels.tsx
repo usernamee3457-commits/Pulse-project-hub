@@ -1,0 +1,227 @@
+import { useEffect, useState } from 'react';
+import type { Task } from '../lib/types';
+import { music, STYLE_NAMES, type StyleName } from '../lib/music';
+import { downloadICS } from '../lib/ics';
+import { buildShareUrl } from '../lib/share';
+import {
+  notificationsEnabled,
+  notificationsSupported,
+  requestNotifications,
+  setNotificationsEnabled,
+} from '../lib/notifications';
+
+export const THEMES: { id: string; label: string }[] = [
+  { id: 'vintage', label: 'Old vintage' },
+  { id: 'modern', label: 'Modern light' },
+  { id: 'dark', label: 'Dark night' },
+  { id: 'ocean', label: 'Ocean' },
+  { id: 'forest', label: 'Forest' },
+  { id: 'sunset', label: 'Sunset' },
+  { id: 'blueprint', label: 'Blueprint' },
+  { id: 'retro', label: 'Retro synthwave' },
+  { id: 'rose', label: 'Rose' },
+  { id: 'lavender', label: 'Lavender' },
+  { id: 'midnight', label: 'Midnight' },
+  { id: 'mint', label: 'Mint' },
+  { id: 'desert', label: 'Desert sand' },
+  { id: 'slate', label: 'Slate gray' },
+  { id: 'newspaper', label: 'Newspaper' },
+  { id: 'terminal', label: 'Green terminal' },
+  { id: 'cherry', label: 'Cherry' },
+];
+
+export function ThemePanel({ theme, onChange }: { theme: string; onChange: (theme: string) => void }) {
+  return (
+    <section className="card">
+      <h2>Background</h2>
+      <select
+        value={theme}
+        onChange={(event) => onChange(event.target.value)}
+        aria-label="Background theme"
+        className="full"
+      >
+        {THEMES.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.label}
+          </option>
+        ))}
+      </select>
+    </section>
+  );
+}
+
+export function MusicPanel() {
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    const unsubscribe = music.subscribe(() => setTick((value) => value + 1));
+    return () => {
+      unsubscribe();
+      music.stop();
+    };
+  }, []);
+
+  return (
+    <section className="card">
+      <h2>Background music</h2>
+      <div className="row">
+        <button type="button" onClick={() => music.toggle()}>
+          {music.isPlaying() ? 'Pause' : 'Play'}
+        </button>
+        <button type="button" className="ghost" onClick={() => music.toggleMute()}>
+          {music.isMuted() ? 'Unmute' : 'Mute'}
+        </button>
+      </div>
+      <div className="row spaced-top">
+        <span className="muted small">Vol</span>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          value={Math.round(music.getVolume() * 100)}
+          onChange={(event) => music.setVolume(Number(event.target.value) / 100)}
+          aria-label="Music volume"
+        />
+      </div>
+      <div className="row spaced-top">
+        <span className="muted small">Style</span>
+        <select
+          value={music.getStyle()}
+          onChange={(event) => music.setStyle(event.target.value as StyleName)}
+          aria-label="Music style"
+        >
+          {STYLE_NAMES.map((style) => (
+            <option key={style} value={style}>
+              {style}
+            </option>
+          ))}
+        </select>
+      </div>
+    </section>
+  );
+}
+
+export function SharePanel({ tasks, readOnly }: { tasks: Task[]; readOnly?: boolean }) {
+  const [includeDue, setIncludeDue] = useState(true);
+  const [includeOwner, setIncludeOwner] = useState(true);
+  const [notify, setNotify] = useState(notificationsEnabled);
+  const [message, setMessage] = useState('');
+
+  async function copyLink() {
+    const url = buildShareUrl(tasks, { includeDue, includeOwner });
+    try {
+      await navigator.clipboard.writeText(url);
+      setMessage('Link copied.');
+    } catch {
+      setMessage('Copy the link from the dialog.');
+      window.prompt('Copy this link', url);
+    }
+  }
+
+  async function toggleNotifications(next: boolean) {
+    if (!next) {
+      setNotify(false);
+      setNotificationsEnabled(false);
+      setMessage('');
+      return;
+    }
+    if (!notificationsSupported()) {
+      setNotify(false);
+      setMessage('This browser does not support notifications.');
+      return;
+    }
+    const result = await requestNotifications();
+    if (result === 'granted') {
+      setNotify(true);
+      setNotificationsEnabled(true);
+      setMessage('Reminders on for overdue and due-today tasks.');
+    } else {
+      setNotify(false);
+      setNotificationsEnabled(false);
+      setMessage('Notifications were blocked in the browser.');
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Share &amp; remind</h2>
+      <div className="muted small spaced-bottom">You choose what leaves this page.</div>
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={includeDue}
+          onChange={(event) => setIncludeDue(event.target.checked)}
+        />
+        Include due dates
+      </label>
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={includeOwner}
+          onChange={(event) => setIncludeOwner(event.target.checked)}
+        />
+        Include owners
+      </label>
+      <div className="row spaced-top">
+        <button type="button" className="small" onClick={copyLink}>
+          Copy share link
+        </button>
+      </div>
+      <hr />
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={notify}
+          onChange={(event) => void toggleNotifications(event.target.checked)}
+        />
+        Browser reminders (when this tab is open)
+      </label>
+      <button
+        type="button"
+        className="ghost small spaced-top"
+        onClick={() => downloadICS(tasks)}
+        disabled={readOnly}
+      >
+        Download calendar file (.ics)
+      </button>
+      {message && <div className="muted small spaced-top">{message}</div>}
+    </section>
+  );
+}
+
+export function DataPanel({
+  mode,
+  onReset,
+}: {
+  mode: 'cloud' | 'local';
+  onReset: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  async function reset() {
+    const scope = mode === 'cloud' ? 'the shared database' : 'this browser';
+    if (!window.confirm(`Clear all tasks, chat and video links from ${scope}?`)) return;
+    setBusy(true);
+    try {
+      await onReset();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Data</h2>
+      <div className="row">
+        <button type="button" className="ghost small" onClick={reset} disabled={busy}>
+          {busy ? 'Clearing…' : 'Reset'}
+        </button>
+      </div>
+      <div className="muted small spaced-top">
+        {mode === 'cloud'
+          ? 'Stored in your shared Supabase project.'
+          : 'Stored in this browser only.'}
+      </div>
+    </section>
+  );
+}
