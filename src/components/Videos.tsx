@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { VideoLink } from '../lib/types';
+import { screen } from '../lib/safety';
 
 interface Props {
   videos: VideoLink[];
   readOnly?: boolean;
+  /** Age policy turns video links off entirely. */
+  locked?: boolean;
   onAdd: (url: string) => Promise<void>;
   onRemove: (id: string) => void;
+  onViolation: (reason: string) => void;
 }
 
 interface LocalClip {
@@ -13,6 +17,8 @@ interface LocalClip {
   url: string;
   name: string;
 }
+
+const DIRECT_FILE = /\.(mp4|webm|ogg|ogv|m4v|mov)$/i;
 
 function Embed({ url }: { url: string }) {
   const youtube = url.match(/(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/)([\w-]{11})/);
@@ -40,10 +46,36 @@ function Embed({ url }: { url: string }) {
   return <video controls src={url} />;
 }
 
-export function Videos({ videos, readOnly, onAdd, onRemove }: Props) {
+/**
+ * Only known video hosts and direct video files are accepted, so a link cannot
+ * pull in an arbitrary page. The link text is also screened for unsafe words.
+ */
+function checkUrl(raw: string): { ok: boolean; reason?: string; violation?: boolean } {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { ok: false, reason: 'That is not a valid link.' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, reason: 'Only http or https links can be added.' };
+  }
+  const verdict = screen(decodeURIComponent(raw).replace(/[-_/.?=&]+/g, ' '));
+  if (!verdict.allowed) {
+    return { ok: false, reason: `The safety filter blocked that link (${verdict.reason}).`, violation: true };
+  }
+  if (/^(?:[\w-]+\.)*(?:youtube\.com|youtu\.be|vimeo\.com)$/i.test(parsed.hostname)) {
+    return { ok: true };
+  }
+  if (DIRECT_FILE.test(parsed.pathname)) return { ok: true };
+  return { ok: false, reason: 'Use a YouTube, Vimeo or direct video file link.' };
+}
+
+export function Videos({ videos, readOnly, locked, onAdd, onRemove, onViolation }: Props) {
   const [url, setUrl] = useState('');
   const [clips, setClips] = useState<LocalClip[]>([]);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -56,6 +88,14 @@ export function Videos({ videos, readOnly, onAdd, onRemove }: Props) {
     event.preventDefault();
     const value = url.trim();
     if (!value) return;
+    const check = checkUrl(value);
+    if (!check.ok) {
+      setError(check.reason ?? 'That link cannot be added.');
+      setUrl('');
+      if (check.violation) onViolation(check.reason ?? 'inappropriate link');
+      return;
+    }
+    setError('');
     setSaving(true);
     try {
       await onAdd(value);
@@ -75,6 +115,18 @@ export function Videos({ videos, readOnly, onAdd, onRemove }: Props) {
     if (fileInput.current) fileInput.current.value = '';
   }
 
+  if (locked) {
+    return (
+      <section className="card">
+        <h2>Videos</h2>
+        <div className="locked">
+          Video links are turned off for this age profile, and any saved links stay hidden. A
+          guardian can change the age profile in Safety &amp; age.
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="card">
       <h2>Videos</h2>
@@ -82,7 +134,10 @@ export function Videos({ videos, readOnly, onAdd, onRemove }: Props) {
         <form className="row" onSubmit={submit}>
           <input
             value={url}
-            onChange={(event) => setUrl(event.target.value)}
+            onChange={(event) => {
+              setUrl(event.target.value);
+              if (error) setError('');
+            }}
             placeholder="YouTube, Vimeo or video URL"
             aria-label="Video URL"
           />
@@ -95,8 +150,9 @@ export function Videos({ videos, readOnly, onAdd, onRemove }: Props) {
           </label>
         </form>
       )}
+      {error && <div className="chat-error">{error}</div>}
       <div className="muted small spaced-bottom">
-        Uploaded files play in this session only. Links are saved.
+        Uploaded files play in this session only. Links are saved and filtered.
       </div>
       {videos.map((video) => (
         <div key={video.id} className="video-block">
