@@ -254,7 +254,8 @@ export async function loadData(): Promise<HubData> {
   try {
     return await serverLoad();
   } catch (error) {
-    if (mode === 'local') return readLocal();
+    // The request may have downgraded the mode to `local` (static host).
+    if (currentMode() === 'local') return readLocal();
     throw error;
   }
 }
