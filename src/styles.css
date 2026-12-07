@@ -1,18 +1,17 @@
 :root {
-  --bg: #e9dcc0;
-  --card: #f7efdb;
-  --tx: #3b2a1a;
-  --mut: #7a6650;
-  --bd: #cdb996;
-  --pr: #8b5a2b;
-  --btx: #fff8e8;
-  --ok: #6b8e23;
-  --bad: #a63d2f;
-  --warn: #c8923a;
-  --font: Georgia, 'Times New Roman', serif;
-  --sh: 0 2px 0 #cdb996, 0 6px 14px rgba(90, 60, 20, 0.18);
-  --bgi: radial-gradient(ellipse at top, rgba(255, 250, 235, 0.7), rgba(160, 120, 60, 0.25)),
-    repeating-linear-gradient(0deg, rgba(120, 80, 30, 0.04) 0 2px, transparent 2px 4px);
+  --bg: #f7f7f8;
+  --card: #ffffff;
+  --tx: #14161a;
+  --mut: #74787f;
+  --bd: #e6e7ea;
+  --pr: #14161a;
+  --btx: #ffffff;
+  --ok: #3f8f6b;
+  --bad: #c2483f;
+  --warn: #b0801f;
+  --font: system-ui, 'Segoe UI', Roboto, sans-serif;
+  --sh: none;
+  --bgi: none;
 }
 
 * {
@@ -475,6 +474,22 @@ tr.done td:nth-child(2) {
 }
 
 /* ---------- themes ---------- */
+body[data-theme='minimalist'] {
+  --bg: #f7f7f8;
+  --card: #ffffff;
+  --tx: #14161a;
+  --mut: #74787f;
+  --bd: #e6e7ea;
+  --pr: #14161a;
+  --btx: #ffffff;
+  --ok: #3f8f6b;
+  --bad: #c2483f;
+  --warn: #b0801f;
+  --font: system-ui, 'Segoe UI', Roboto, sans-serif;
+  --sh: none;
+  --bgi: none;
+}
+
 body[data-theme='vintage'] {
   --bg: #e9dcc0;
   --card: #f7efdb;

@@ -11,13 +11,13 @@ import { notificationsSupported, notifyDueTasks } from './lib/notifications';
 import { formatDate, todayISO } from './lib/date';
 import type { Task } from './lib/types';
 
-const THEME_KEY = 'pulse_theme';
+const THEME_KEY = 'pulse_theme_v2';
 
 function readTheme(): string {
   try {
-    return localStorage.getItem(THEME_KEY) ?? 'vintage';
+    return localStorage.getItem(THEME_KEY) ?? 'minimalist';
   } catch {
-    return 'vintage';
+    return 'minimalist';
   }
 }
 

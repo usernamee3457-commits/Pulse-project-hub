@@ -11,6 +11,7 @@ import {
 } from '../lib/notifications';
 
 export const THEMES: { id: string; label: string }[] = [
+  { id: 'minimalist', label: 'Minimalist' },
   { id: 'vintage', label: 'Old vintage' },
   { id: 'modern', label: 'Modern light' },
   { id: 'dark', label: 'Dark night' },
