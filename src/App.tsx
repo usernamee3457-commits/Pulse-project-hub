@@ -5,7 +5,10 @@ import { Reminders } from './components/Reminders';
 import { Videos } from './components/Videos';
 import { Chat } from './components/Chat';
 import { DataPanel, MusicPanel, SharePanel, ThemePanel } from './components/Panels';
+import { SafetyPanel } from './components/SafetyPanel';
+import { SchoolworkTimer } from './components/SchoolworkTimer';
 import { useHub } from './lib/useHub';
+import { useSafety } from './lib/safety';
 import { readShareHash } from './lib/share';
 import { notificationsSupported, notifyDueTasks } from './lib/notifications';
 import { formatDate, todayISO } from './lib/date';
@@ -21,9 +24,16 @@ function readTheme(): string {
   }
 }
 
+interface Notice {
+  tone: 'warn' | 'bad';
+  text: string;
+}
+
 export default function App() {
   const hub = useHub();
+  const safety = useSafety();
   const [theme, setTheme] = useState<string>(readTheme);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const sharedTasks = useMemo(() => readShareHash(window.location.hash), []);
   const [sharedOpen, setSharedOpen] = useState(Boolean(sharedTasks));
   const shared = sharedTasks && sharedOpen ? sharedTasks : null;
@@ -64,6 +74,25 @@ export default function App() {
     }
   }
 
+  function handleViolation(reason: string) {
+    const outcome = safety.recordViolation();
+    if (outcome.removed) {
+      setNotice({
+        tone: 'bad',
+        text: `Blocked again (${reason}). Music, videos and chat are now removed for this browser after ${outcome.strikes} strikes. A guardian can restore access in Safety & age.`,
+      });
+      return;
+    }
+    setNotice({
+      tone: 'warn',
+      text: `Blocked: ${reason}. Chat is paused for 15 minutes — strike ${outcome.strikes} of 2. One more and music, videos and chat are removed.`,
+    });
+  }
+
+  const musicLocked = !safety.allowed('music');
+  const videosLocked = !safety.allowed('videos');
+  const chatBlocked = !safety.allowed('chat');
+
   return (
     <div className="app">
       <header className="topbar">
@@ -85,6 +114,15 @@ export default function App() {
         </div>
       )}
 
+      {notice && (
+        <div className={`banner ${notice.tone}`}>
+          {notice.text}{' '}
+          <button type="button" className="link" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {hub.error && (
         <div className="banner error">
           {hub.error}{' '}
@@ -99,6 +137,7 @@ export default function App() {
       <main>
         <div className="column">
           <Overview tasks={tasks} />
+          <SchoolworkTimer tasks={tasks} locked={!safety.allowed('schoolwork')} />
           <TaskBoard
             tasks={tasks}
             readOnly={readOnly}
@@ -110,18 +149,43 @@ export default function App() {
           <Videos
             videos={hub.videos}
             readOnly={readOnly}
+            locked={videosLocked}
             onAdd={hub.actions.addVideo}
             onRemove={(id) => void hub.actions.removeVideo(id)}
+            onViolation={handleViolation}
           />
         </div>
 
         <aside>
           <ThemePanel theme={theme} onChange={setTheme} />
-          <MusicPanel />
+          <SafetyPanel
+            ageBand={safety.safety.ageBand}
+            strikes={safety.safety.strikes}
+            removed={safety.safety.removed}
+            lockedOut={safety.lockedOut}
+            onAgeChange={(band) => {
+              safety.setAgeBand(band);
+              setNotice(null);
+            }}
+            onClearStrikes={() => {
+              safety.clearStrikes();
+              setNotice(null);
+            }}
+            onRestore={() => {
+              safety.restore();
+              setNotice(null);
+            }}
+          />
+          <MusicPanel locked={musicLocked} />
           <Chat
             messages={hub.messages}
             readOnly={readOnly}
+            blocked={chatBlocked}
+            removed={safety.safety.removed}
+            lockedUntil={safety.safety.blockedUntil}
+            ageBand={safety.safety.ageBand}
             onSend={hub.actions.sendMessage}
+            onViolation={handleViolation}
           />
           <SharePanel tasks={tasks} readOnly={readOnly} />
           <DataPanel mode={hub.mode} onReset={hub.actions.reset} />
