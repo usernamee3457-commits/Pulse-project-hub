@@ -780,3 +780,119 @@ body[data-theme='blueprint'] select {
   background: var(--card);
   color: var(--tx);
 }
+
+/* ---------- safety, age profiles and schoolwork timer ---------- */
+.safety-note {
+  font-size: 13px;
+  color: var(--mut);
+  margin-top: 8px;
+  line-height: 1.4;
+}
+
+.feature-list {
+  margin-top: 10px;
+  border-top: 1px solid var(--bd);
+}
+
+.feature-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--bd);
+  font-size: 13px;
+}
+
+.strike-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  border: 1px solid var(--bd);
+  color: var(--mut);
+  white-space: nowrap;
+}
+
+.pill.ok {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.pill.warn {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.pill.bad {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+
+.locked {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px dashed var(--bd);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--mut);
+  line-height: 1.45;
+}
+
+.timer-phase {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--mut);
+  margin-top: 4px;
+}
+
+.timer-clock {
+  font-size: 40px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 1px;
+  margin: 2px 0 10px;
+}
+
+.timer-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--mut);
+  margin-top: 10px;
+}
+
+.minute-input {
+  width: 64px;
+  margin-left: 6px;
+}
+
+.chat-hidden {
+  font-style: italic;
+  color: var(--mut);
+}
+
+.chat-error {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--bad);
+  line-height: 1.4;
+}
+
+.banner.warn {
+  border-left: 4px solid var(--warn);
+}
+
+.banner.bad {
+  border-left: 4px solid var(--bad);
+}

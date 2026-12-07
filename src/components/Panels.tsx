@@ -51,7 +51,7 @@ export function ThemePanel({ theme, onChange }: { theme: string; onChange: (them
   );
 }
 
-export function MusicPanel() {
+export function MusicPanel({ locked }: { locked?: boolean }) {
   const [, setTick] = useState(0);
 
   useEffect(() => {
@@ -61,6 +61,22 @@ export function MusicPanel() {
       music.stop();
     };
   }, []);
+
+  useEffect(() => {
+    if (locked) music.stop();
+  }, [locked]);
+
+  if (locked) {
+    return (
+      <section className="card">
+        <h2>Background music</h2>
+        <div className="locked">
+          Music is turned off for this age profile or after a safety removal. A guardian can change
+          it in Safety &amp; age.
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="card">
