@@ -137,7 +137,7 @@ export default function App() {
       <main>
         <div className="column">
           <Overview tasks={tasks} />
-          <SchoolworkTimer tasks={tasks} locked={!safety.allowed('schoolwork')} />
+          <SchoolworkTimer tasks={tasks} locked={false} />
           <TaskBoard
             tasks={tasks}
             readOnly={readOnly}
