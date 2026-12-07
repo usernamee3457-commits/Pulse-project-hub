@@ -11,8 +11,10 @@ interface Props {
   removed?: boolean;
   lockedUntil?: number | null;
   ageBand: AgeBand;
+  /** Where the removal applies — this browser or the whole hub. */
+  scope?: string;
   onSend: (author: string, body: string) => Promise<void>;
-  onViolation: (reason: string) => void;
+  onViolation: (reason: string, surface?: 'chat' | 'video link') => void;
 }
 
 const NAME_KEY = 'pulse_name';
@@ -24,6 +26,7 @@ export function Chat({
   removed,
   lockedUntil,
   ageBand,
+  scope = 'for this browser',
   onSend,
   onViolation,
 }: Props) {
@@ -71,7 +74,7 @@ export function Chat({
     if (!verdict.allowed) {
       setError(`Blocked by the safety filter (${verdict.reason}). This attempt was recorded.`);
       setBody('');
-      onViolation(verdict.reason);
+      onViolation(verdict.reason, 'chat');
       return;
     }
     setError('');
@@ -117,8 +120,8 @@ export function Chat({
 
       {removed ? (
         <div className="locked">
-          Chat has been removed for this browser after repeated inappropriate content. A guardian
-          can restore access in Safety &amp; age.
+          Chat has been removed {scope} after repeated inappropriate content. A guardian can
+          restore access in Safety &amp; age.
         </div>
       ) : blocked ? (
         <div className="locked">

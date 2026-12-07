@@ -9,7 +9,7 @@ interface Props {
   locked?: boolean;
   onAdd: (url: string) => Promise<void>;
   onRemove: (id: string) => void;
-  onViolation: (reason: string) => void;
+  onViolation: (reason: string, surface?: 'chat' | 'video link') => void;
 }
 
 interface LocalClip {
@@ -92,7 +92,7 @@ export function Videos({ videos, readOnly, locked, onAdd, onRemove, onViolation 
     if (!check.ok) {
       setError(check.reason ?? 'That link cannot be added.');
       setUrl('');
-      if (check.violation) onViolation(check.reason ?? 'inappropriate link');
+      if (check.violation) onViolation(check.reason ?? 'inappropriate link', 'video link');
       return;
     }
     setError('');

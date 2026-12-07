@@ -74,12 +74,14 @@ export default function App() {
     }
   }
 
-  function handleViolation(reason: string) {
-    const outcome = safety.recordViolation();
+  const scope = safety.shared ? 'for everyone on this hub' : 'for this browser';
+
+  function handleViolation(reason: string, surface: 'chat' | 'video link' = 'chat') {
+    const outcome = safety.recordViolation(reason, surface);
     if (outcome.removed) {
       setNotice({
         tone: 'bad',
-        text: `Blocked again (${reason}). Music, videos and chat are now removed for this browser after ${outcome.strikes} strikes. A guardian can restore access in Safety & age.`,
+        text: `Blocked again (${reason}). Music, videos and chat are now removed ${scope} after ${outcome.strikes} strikes. A guardian can restore access in Safety & age.`,
       });
       return;
     }
@@ -163,6 +165,10 @@ export default function App() {
             strikes={safety.safety.strikes}
             removed={safety.safety.removed}
             lockedOut={safety.lockedOut}
+            shared={safety.shared}
+            synced={safety.synced}
+            syncError={safety.error}
+            events={safety.events}
             onAgeChange={(band) => {
               safety.setAgeBand(band);
               setNotice(null);
@@ -184,6 +190,7 @@ export default function App() {
             removed={safety.safety.removed}
             lockedUntil={safety.safety.blockedUntil}
             ageBand={safety.safety.ageBand}
+            scope={scope}
             onSend={hub.actions.sendMessage}
             onViolation={handleViolation}
           />

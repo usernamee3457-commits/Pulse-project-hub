@@ -1,4 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  cloudSafety,
+  loadEvents,
+  loadSafety,
+  logViolation,
+  readEventCache,
+  readSafetyCache,
+  saveSafety,
+  subscribeToSafety,
+  writeSafetyCache,
+  type SafetyEvent,
+} from './safetyStore';
+
+export { SAFETY_KEY } from './safetyStore';
+export type { SafetyEvent } from './safetyStore';
 
 /**
  * Age-aware safety layer for the hub.
@@ -25,7 +40,6 @@ export interface SafetyState {
   removed: boolean;
 }
 
-export const SAFETY_KEY = 'pulse_safety_v1';
 export const STRIKES_BEFORE_REMOVAL = 2;
 export const LOCKOUT_MS = 15 * 60 * 1000;
 export const MAX_MESSAGE_LENGTH = 500;
@@ -55,40 +69,6 @@ export const AGE_BANDS: { id: AgeBand; label: string; note: string }[] = [
     note: 'Every feature is on. Chat still blocks clearly inappropriate content.',
   },
 ];
-
-const DEFAULT_STATE: SafetyState = {
-  ageBand: 'teen',
-  strikes: 0,
-  blockedUntil: null,
-  removed: false,
-};
-
-function readSafety(): SafetyState {
-  try {
-    const raw = localStorage.getItem(SAFETY_KEY);
-    if (!raw) return { ...DEFAULT_STATE };
-    const parsed = JSON.parse(raw) as Partial<SafetyState>;
-    const ageBand: AgeBand =
-      parsed.ageBand === 'kid' || parsed.ageBand === 'adult' ? parsed.ageBand : 'teen';
-    const strikes = Number(parsed.strikes);
-    return {
-      ageBand,
-      strikes: Number.isFinite(strikes) && strikes > 0 ? Math.floor(strikes) : 0,
-      blockedUntil: typeof parsed.blockedUntil === 'number' ? parsed.blockedUntil : null,
-      removed: Boolean(parsed.removed),
-    };
-  } catch {
-    return { ...DEFAULT_STATE };
-  }
-}
-
-function saveSafety(next: SafetyState) {
-  try {
-    localStorage.setItem(SAFETY_KEY, JSON.stringify(next));
-  } catch {
-    /* private mode or full storage — the in-memory state still applies */
-  }
-}
 
 /* ------------------------------------------------------------------ */
 /* Content filter                                                      */
@@ -177,27 +157,89 @@ export interface ViolationOutcome {
   lockedUntil: number | null;
 }
 
+export type ViolationSurface = 'chat' | 'video link';
+
+export interface SafetySync {
+  /** True when the shared database holds the settings. */
+  shared: boolean;
+  /** False when a change has not been confirmed by the shared database. */
+  synced: boolean;
+  error: string | null;
+  events: SafetyEvent[];
+}
+
 export function useSafety() {
-  const [safety, setSafety] = useState<SafetyState>(readSafety);
+  const [safety, setSafety] = useState<SafetyState>(readSafetyCache);
+  const [events, setEvents] = useState<SafetyEvent[]>(readEventCache);
+  const [synced, setSynced] = useState(!cloudSafety);
+  const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const latest = useRef(safety);
+
+  /** Applies a change locally straight away, then mirrors it to the database. */
+  const apply = useCallback((next: SafetyState) => {
+    latest.current = next;
+    setSafety(next);
+    writeSafetyCache(next);
+    setNow(Date.now());
+    if (!cloudSafety) return;
+    void saveSafety(next)
+      .then(() => {
+        setSynced(true);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setSynced(false);
+        setError(
+          err instanceof Error ? err.message : 'The shared safety settings could not be saved.',
+        );
+      });
+  }, []);
 
   useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === SAFETY_KEY) setSafety(readSafety());
+    let active = true;
+    const pull = () => {
+      if (!cloudSafety) {
+        const cached = readSafetyCache();
+        latest.current = cached;
+        setSafety(cached);
+        setEvents(readEventCache());
+        return;
+      }
+      void loadSafety()
+        .then((remote) => {
+          if (!active) return;
+          latest.current = remote;
+          setSafety(remote);
+          writeSafetyCache(remote);
+          setSynced(true);
+          setError(null);
+        })
+        .catch((err: unknown) => {
+          if (!active) return;
+          setSynced(false);
+          setError(
+            err instanceof Error ? err.message : 'The shared safety settings could not be loaded.',
+          );
+        });
+      void loadEvents()
+        .then((list) => {
+          if (active) setEvents(list);
+        })
+        .catch(() => {
+          /* the local review log still shows what this browser recorded */
+        });
     };
-    window.addEventListener('storage', onStorage);
+
+    pull();
+    const unsubscribe = subscribeToSafety(pull);
     const id = window.setInterval(() => setNow(Date.now()), 15000);
     return () => {
-      window.removeEventListener('storage', onStorage);
+      active = false;
+      unsubscribe();
       window.clearInterval(id);
     };
   }, []);
-
-  function update(next: SafetyState) {
-    setSafety(next);
-    saveSafety(next);
-    setNow(Date.now());
-  }
 
   const lockedOut = isLockedOut(safety, now);
 
@@ -205,22 +247,32 @@ export function useSafety() {
     safety,
     now,
     lockedOut,
+    shared: cloudSafety,
+    synced,
+    error,
+    events,
     allowed: (feature: Feature) => isAllowed(feature, safety, now),
-    setAgeBand: (ageBand: AgeBand) => update({ ...safety, ageBand, blockedUntil: null }),
+    setAgeBand: (ageBand: AgeBand) => apply({ ...latest.current, ageBand, blockedUntil: null }),
     /** Records one inappropriate attempt and escalates the consequence. */
-    recordViolation: (): ViolationOutcome => {
-      const strikes = safety.strikes + 1;
-      if (strikes >= STRIKES_BEFORE_REMOVAL) {
-        update({ ...safety, strikes, removed: true, blockedUntil: null });
-        return { removed: true, strikes, lockedUntil: null };
-      }
-      const lockedUntil = Date.now() + LOCKOUT_MS;
-      update({ ...safety, strikes, blockedUntil: lockedUntil });
-      return { removed: false, strikes, lockedUntil };
+    recordViolation: (
+      reason = 'inappropriate content',
+      surface: ViolationSurface = 'chat',
+    ): ViolationOutcome => {
+      const current = latest.current;
+      const strikes = current.strikes + 1;
+      const removed = strikes >= STRIKES_BEFORE_REMOVAL;
+      const lockedUntil = removed ? null : Date.now() + LOCKOUT_MS;
+      apply({ ...current, strikes, removed, blockedUntil: lockedUntil });
+      void logViolation(reason, surface)
+        .then((list) => setEvents(list))
+        .catch(() => {
+          /* the strike still counts locally and is retried on the next write */
+        });
+      return { removed, strikes, lockedUntil };
     },
     /** Guardian action: give the features back after a removal. */
-    restore: () => update({ ...safety, removed: false, strikes: 0, blockedUntil: null }),
+    restore: () => apply({ ...latest.current, removed: false, strikes: 0, blockedUntil: null }),
     /** Guardian action: clear strikes and any running pause. */
-    clearStrikes: () => update({ ...safety, strikes: 0, blockedUntil: null }),
+    clearStrikes: () => apply({ ...latest.current, strikes: 0, blockedUntil: null }),
   };
 }

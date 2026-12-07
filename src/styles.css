@@ -896,3 +896,51 @@ body[data-theme='blueprint'] select {
 .banner.bad {
   border-left: 4px solid var(--bad);
 }
+
+.sync-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  line-height: 1.4;
+}
+
+.sync-row.warn .muted {
+  color: var(--warn);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex: none;
+  background: var(--mut);
+}
+
+.dot.ok {
+  background: var(--ok);
+}
+
+.dot.bad {
+  background: var(--bad);
+}
+
+.review-log {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--bd);
+}
+
+.review-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  padding: 4px 0;
+}
+
+.nowrap {
+  white-space: nowrap;
+}

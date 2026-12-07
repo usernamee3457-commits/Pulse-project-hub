@@ -1,10 +1,18 @@
 import { AGE_BANDS, STRIKES_BEFORE_REMOVAL, type AgeBand } from '../lib/safety';
+import type { SafetyEvent } from '../lib/safetyStore';
+import { formatTime } from '../lib/date';
 
 interface Props {
   ageBand: AgeBand;
   strikes: number;
   removed: boolean;
   lockedOut: boolean;
+  /** The shared database holds these settings. */
+  shared: boolean;
+  /** The last change is confirmed by the shared database. */
+  synced: boolean;
+  syncError: string | null;
+  events: SafetyEvent[];
   onAgeChange: (band: AgeBand) => void;
   onClearStrikes: () => void;
   onRestore: () => void;
@@ -15,6 +23,10 @@ export function SafetyPanel({
   strikes,
   removed,
   lockedOut,
+  shared,
+  synced,
+  syncError,
+  events,
   onAgeChange,
   onClearStrikes,
   onRestore,
@@ -67,6 +79,18 @@ export function SafetyPanel({
         )}
       </div>
 
+      <div className={`sync-row ${shared && !synced ? 'warn' : ''}`}>
+        <span className={`dot ${shared && synced ? 'ok' : 'bad'}`} aria-hidden="true" />
+        <span className="muted small">
+          {shared
+            ? synced
+              ? 'Shared with everyone: this profile and strike count apply on every device.'
+              : 'Saved in this browser — the shared database is unreachable right now.'
+            : 'Saved in this browser. Connect Supabase to apply this profile on every device.'}
+        </span>
+      </div>
+      {syncError && <div className="chat-error">{syncError}</div>}
+
       {removed && (
         <div className="locked spaced-top">
           Music, videos and chat were removed after repeated inappropriate content. Tasks and the
@@ -90,6 +114,20 @@ export function SafetyPanel({
           </button>
         )}
       </div>
+
+      {events.length > 0 && (
+        <div className="review-log">
+          <div className="muted small">Recently blocked</div>
+          {events.slice(0, 3).map((event) => (
+            <div key={event.id} className="review-row">
+              <span className="truncate">{event.reason}</span>
+              <span className="muted small nowrap">
+                {event.surface} · {formatTime(event.createdAt)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="muted small spaced-top">
         A guardian sets the age profile. Inappropriate messages and links are blocked, hidden and
