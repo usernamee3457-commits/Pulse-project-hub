@@ -4,19 +4,32 @@ import type { AgeBand, SafetyState } from './safety';
 /**
  * Persistence for the guardian safety settings.
  *
- * When Supabase keys are present the age profile, strike count and the review
- * log live in the shared database, so a guardian's decision follows the hub to
- * every device instead of being trapped in one browser. Without keys — or while
- * the database is unreachable — the same shape is mirrored in local storage so
- * the protection never silently disappears.
+ * Three modes, picked automatically:
+ *  1. `supabase` — SUPABASE_URL/SUPABASE_ANON_KEY are configured: the shared
+ *     tables hold the settings and push changes in realtime.
+ *  2. `server`   — no keys, but this app's own Node server answers /api/safety,
+ *     so every device that opens the hub reads and writes the same profile.
+ *  3. `local`    — neither is available (static host): the same shape is
+ *     mirrored in local storage so protection never silently disappears.
+ *
+ * The age profile, strike count and review log are one shared row, so the
+ * setting follows the hub to every device rather than living in one browser.
  */
 
 export const SAFETY_KEY = 'pulse_safety_v1';
 export const EVENTS_KEY = 'pulse_safety_events_v1';
 const SHARED_ID = 'shared';
 const EVENT_LIMIT = 25;
+const POLL_MS = 5000;
 
-export const cloudSafety = Boolean(supabase);
+export type SafetyMode = 'supabase' | 'server' | 'local';
+
+let mode: SafetyMode = supabase ? 'supabase' : 'server';
+
+/** Current storage mode. Can downgrade to `local` if the store is unreachable. */
+export function currentMode(): SafetyMode {
+  return mode;
+}
 
 export const DEFAULT_STATE: SafetyState = {
   ageBand: 'teen',
@@ -30,6 +43,12 @@ export interface SafetyEvent {
   reason: string;
   surface: string;
   createdAt: string;
+}
+
+interface Snapshot {
+  state: SafetyState;
+  events: SafetyEvent[];
+  revision: number;
 }
 
 interface SafetyRow {
@@ -56,18 +75,22 @@ function uid(): string {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+function normalizeState(input: Partial<SafetyState> | null | undefined): SafetyState {
+  const strikes = Number(input?.strikes);
+  const blocked = Number(input?.blockedUntil);
+  return {
+    ageBand: asBand(input?.ageBand as string | null | undefined),
+    strikes: Number.isFinite(strikes) && strikes > 0 ? Math.floor(strikes) : 0,
+    blockedUntil: Number.isFinite(blocked) && blocked > 0 ? Math.floor(blocked) : null,
+    removed: Boolean(input?.removed),
+  };
+}
+
 export function readSafetyCache(): SafetyState {
   try {
     const raw = localStorage.getItem(SAFETY_KEY);
     if (!raw) return { ...DEFAULT_STATE };
-    const parsed = JSON.parse(raw) as Partial<SafetyState>;
-    const strikes = Number(parsed.strikes);
-    return {
-      ageBand: asBand(parsed.ageBand),
-      strikes: Number.isFinite(strikes) && strikes > 0 ? Math.floor(strikes) : 0,
-      blockedUntil: typeof parsed.blockedUntil === 'number' ? parsed.blockedUntil : null,
-      removed: Boolean(parsed.removed),
-    };
+    return normalizeState(JSON.parse(raw) as Partial<SafetyState>);
   } catch {
     return { ...DEFAULT_STATE };
   }
@@ -131,16 +154,75 @@ function rowFor(next: SafetyState) {
   };
 }
 
-/** Reads the shared settings, creating the row the first time the hub runs. */
+/* ------------------------------------------------------------------ */
+/* App server store                                                    */
+/* ------------------------------------------------------------------ */
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      cache: 'no-store',
+    });
+  } catch {
+    throw new Error('The shared store is unreachable.');
+  }
+
+  if (response.status === 404 || response.status === 405 || response.status === 501) {
+    // Static host without the API — fall back to this browser only.
+    mode = 'local';
+    throw new Error('This host has no shared store, so settings stay in this browser.');
+  }
+  if (!response.ok) {
+    throw new Error(`The shared store responded ${response.status}.`);
+  }
+
+  try {
+    return (await response.json()) as T;
+  } catch {
+    mode = 'local';
+    throw new Error('This host has no shared store, so settings stay in this browser.');
+  }
+}
+
+async function serverSnapshot(): Promise<Snapshot> {
+  const data = await requestJson<{
+    state?: Partial<SafetyState>;
+    events?: SafetyEvent[];
+    revision?: number;
+  }>('/api/safety');
+  const events = Array.isArray(data.events) ? data.events.slice(0, EVENT_LIMIT) : [];
+  return {
+    state: normalizeState(data.state),
+    events,
+    revision: Number(data.revision) || 0,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Reads and writes                                                    */
+/* ------------------------------------------------------------------ */
+
+/** Reads the shared settings, seeding the shared row the first time. */
 export async function loadSafety(): Promise<SafetyState> {
+  if (mode === 'server') {
+    const snapshot = await serverSnapshot();
+    writeSafetyCache(snapshot.state);
+    return snapshot.state;
+  }
+
   const sb = supabase;
   if (!sb) return readSafetyCache();
+
   const { data, error } = await sb
     .from('pulse_safety')
     .select('*')
     .eq('id', SHARED_ID)
     .maybeSingle();
   if (error) throw new Error(error.message);
+
   if (!data) {
     const seeded = { ...DEFAULT_STATE };
     const { error: seedError } = await sb
@@ -154,6 +236,15 @@ export async function loadSafety(): Promise<SafetyState> {
 
 export async function saveSafety(next: SafetyState): Promise<void> {
   writeSafetyCache(next);
+
+  if (mode === 'server') {
+    await requestJson<Snapshot>('/api/safety', {
+      method: 'PUT',
+      body: JSON.stringify(next),
+    });
+    return;
+  }
+
   const sb = supabase;
   if (!sb) return;
   const { error } = await sb.from('pulse_safety').upsert(rowFor(next), { onConflict: 'id' });
@@ -161,8 +252,15 @@ export async function saveSafety(next: SafetyState): Promise<void> {
 }
 
 export async function loadEvents(): Promise<SafetyEvent[]> {
+  if (mode === 'server') {
+    const snapshot = await serverSnapshot();
+    writeEventCache(snapshot.events);
+    return snapshot.events;
+  }
+
   const sb = supabase;
   if (!sb) return readEventCache();
+
   const { data, error } = await sb
     .from('pulse_safety_events')
     .select('*')
@@ -184,14 +282,26 @@ export async function logViolation(reason: string, surface: string): Promise<Saf
   };
   const cached = [event, ...readEventCache()].slice(0, EVENT_LIMIT);
   writeEventCache(cached);
+
+  if (mode === 'server') {
+    const snapshot = await requestJson<{ events?: SafetyEvent[] }>('/api/safety/events', {
+      method: 'POST',
+      body: JSON.stringify({ reason, surface }),
+    });
+    const events = Array.isArray(snapshot.events) ? snapshot.events.slice(0, EVENT_LIMIT) : cached;
+    writeEventCache(events);
+    return events;
+  }
+
   const sb = supabase;
   if (!sb) return cached;
+
   const { error } = await sb.from('pulse_safety_events').insert({ reason, surface });
   if (error) throw new Error(error.message);
   return loadEvents();
 }
 
-/** Live updates from the shared rows, plus other tabs in local mode. */
+/** Live updates: realtime rows, server polling, or other tabs in local mode. */
 export function subscribeToSafety(onChange: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
     if (event.key === SAFETY_KEY || event.key === EVENTS_KEY) onChange();
@@ -200,7 +310,7 @@ export function subscribeToSafety(onChange: () => void): () => void {
 
   let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
   const sb = supabase;
-  if (sb) {
+  if (mode === 'supabase' && sb) {
     channel = sb
       .channel('pulse-safety')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pulse_safety' }, () =>
@@ -214,8 +324,26 @@ export function subscribeToSafety(onChange: () => void): () => void {
       .subscribe();
   }
 
+  let timer = 0;
+  let lastRevision = -1;
+  if (mode === 'server') {
+    timer = window.setInterval(() => {
+      void serverSnapshot()
+        .then((snapshot) => {
+          if (snapshot.revision !== lastRevision) {
+            lastRevision = snapshot.revision;
+            onChange();
+          }
+        })
+        .catch(() => {
+          /* keep the cached values; a failed save surfaces the error in the panel */
+        });
+    }, POLL_MS);
+  }
+
   return () => {
     window.removeEventListener('storage', onStorage);
+    if (timer) window.clearInterval(timer);
     if (channel && sb) void sb.removeChannel(channel);
   };
 }
