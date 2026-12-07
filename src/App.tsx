@@ -103,7 +103,11 @@ export default function App() {
           <p>Track projects, chat, and stream. Works anywhere, no account needed.</p>
         </div>
         <span className="mode-badge">
-          {hub.mode === 'cloud' ? 'Shared database' : 'This browser only'}
+          {hub.mode === 'cloud'
+            ? 'Shared database'
+            : hub.mode === 'server'
+              ? 'Shared with everyone'
+              : 'This browser only'}
         </span>
       </header>
 
@@ -203,7 +207,9 @@ export default function App() {
       <footer className="footer muted small">
         {hub.mode === 'cloud'
           ? 'Tasks, chat and video links are shared through your Supabase project.'
-          : 'Tasks, chat and video links are stored in this browser. Add Supabase keys to share them with your team.'}
+          : hub.mode === 'server'
+            ? "Tasks, chat and video links are shared through this app's own server, so every device sees the same hub. A redeploy clears them; connect Supabase to keep them permanently."
+            : 'Tasks, chat and video links are stored in this browser. Add Supabase keys to share them with your team.'}
       </footer>
     </div>
   );

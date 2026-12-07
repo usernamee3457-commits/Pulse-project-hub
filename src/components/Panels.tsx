@@ -210,13 +210,14 @@ export function DataPanel({
   mode,
   onReset,
 }: {
-  mode: 'cloud' | 'local';
+  mode: 'cloud' | 'server' | 'local';
   onReset: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
 
   async function reset() {
-    const scope = mode === 'cloud' ? 'the shared database' : 'this browser';
+    const scope =
+      mode === 'cloud' ? 'the shared database' : mode === 'server' ? 'the shared hub' : 'this browser';
     if (!window.confirm(`Clear all tasks, chat and video links from ${scope}?`)) return;
     setBusy(true);
     try {
@@ -237,7 +238,9 @@ export function DataPanel({
       <div className="muted small spaced-top">
         {mode === 'cloud'
           ? 'Stored in your shared Supabase project.'
-          : 'Stored in this browser only.'}
+          : mode === 'server'
+            ? "Stored on this app's own server, so every device sees the same hub."
+            : 'Stored in this browser only.'}
       </div>
     </section>
   );

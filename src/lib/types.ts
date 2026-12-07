@@ -36,6 +36,6 @@ export interface NewTask {
   priority: Priority;
 }
 
-export type StorageMode = 'cloud' | 'local';
+export type StorageMode = 'cloud' | 'server' | 'local';
 
 export const PRIORITIES: Priority[] = ['High', 'Medium', 'Low'];

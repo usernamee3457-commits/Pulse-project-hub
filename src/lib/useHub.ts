@@ -4,14 +4,14 @@ import {
   addTask,
   addVideo,
   clearAll,
+  currentMode,
   deleteTask,
   deleteVideo,
   loadData,
   setTaskDone,
-  storageMode,
   subscribeToChanges,
 } from './data';
-import type { HubData, NewTask } from './types';
+import type { HubData, NewTask, StorageMode } from './types';
 
 type Status = 'loading' | 'ready' | 'error';
 
@@ -29,7 +29,7 @@ export interface HubActions {
 export interface HubState extends HubData {
   status: Status;
   error: string | null;
-  mode: typeof storageMode;
+  mode: StorageMode;
   actions: HubActions;
 }
 
@@ -100,5 +100,5 @@ export function useHub(): HubState {
     [run, refresh],
   );
 
-  return { ...data, status, error, mode: storageMode, actions };
+  return { ...data, status, error, mode: currentMode(), actions };
 }
