@@ -1,5 +1,5 @@
 import { AGE_BANDS, STRIKES_BEFORE_REMOVAL, type AgeBand } from '../lib/safety';
-import type { SafetyEvent } from '../lib/safetyStore';
+import type { SafetyEvent, SafetyMode } from '../lib/safetyStore';
 import { formatTime } from '../lib/date';
 
 interface Props {
@@ -7,8 +7,10 @@ interface Props {
   strikes: number;
   removed: boolean;
   lockedOut: boolean;
-  /** The shared database holds these settings. */
+  /** The shared store (server or database) holds these settings. */
   shared: boolean;
+  /** Which store is in use. */
+  mode: SafetyMode;
   /** The last change is confirmed by the shared database. */
   synced: boolean;
   syncError: string | null;
@@ -24,6 +26,7 @@ export function SafetyPanel({
   removed,
   lockedOut,
   shared,
+  mode,
   synced,
   syncError,
   events,
@@ -85,10 +88,19 @@ export function SafetyPanel({
           {shared
             ? synced
               ? 'Shared with everyone: this profile and strike count apply on every device.'
-              : 'Saved in this browser — the shared database is unreachable right now.'
-            : 'Saved in this browser. Connect Supabase to apply this profile on every device.'}
+              : 'Saved in this browser — the shared store is unreachable right now.'
+            : 'Saved in this browser only — this host has no shared store.'}
         </span>
       </div>
+      {mode === 'server' && shared && (
+        <div className="muted small spaced-top">
+          Kept by this app's own server, so every device sees the same profile. A redeploy clears
+          it; connect Supabase for permanent storage.
+        </div>
+      )}
+      {mode === 'supabase' && shared && (
+        <div className="muted small spaced-top">Stored in the shared database.</div>
+      )}
       {syncError && <div className="chat-error">{syncError}</div>}
 
       {removed && (

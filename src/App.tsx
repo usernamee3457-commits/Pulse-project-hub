@@ -166,6 +166,7 @@ export default function App() {
             removed={safety.safety.removed}
             lockedOut={safety.lockedOut}
             shared={safety.shared}
+            mode={safety.mode}
             synced={safety.synced}
             syncError={safety.error}
             events={safety.events}
