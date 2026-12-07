@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  cloudSafety,
+  currentMode,
   loadEvents,
   loadSafety,
   logViolation,
@@ -171,7 +171,7 @@ export interface SafetySync {
 export function useSafety() {
   const [safety, setSafety] = useState<SafetyState>(readSafetyCache);
   const [events, setEvents] = useState<SafetyEvent[]>(readEventCache);
-  const [synced, setSynced] = useState(!cloudSafety);
+  const [synced, setSynced] = useState(() => currentMode() === 'local');
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const latest = useRef(safety);
@@ -182,7 +182,7 @@ export function useSafety() {
     setSafety(next);
     writeSafetyCache(next);
     setNow(Date.now());
-    if (!cloudSafety) return;
+    if (currentMode() === 'local') return;
     void saveSafety(next)
       .then(() => {
         setSynced(true);
@@ -199,7 +199,7 @@ export function useSafety() {
   useEffect(() => {
     let active = true;
     const pull = () => {
-      if (!cloudSafety) {
+      if (currentMode() === 'local') {
         const cached = readSafetyCache();
         latest.current = cached;
         setSafety(cached);
@@ -247,7 +247,8 @@ export function useSafety() {
     safety,
     now,
     lockedOut,
-    shared: cloudSafety,
+    shared: currentMode() !== 'local',
+    mode: currentMode(),
     synced,
     error,
     events,
