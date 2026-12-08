@@ -24,7 +24,35 @@ const POLL_MS = 5000;
 
 export type SafetyMode = 'supabase' | 'server' | 'local';
 
-let mode: SafetyMode = supabase ? 'supabase' : 'server';
+const SAFETY_FAIL_KEY = 'pulse_safety_cloud_fail_v1';
+const SAFETY_RETRY_MS = 10 * 60 * 1000;
+
+function cloudRecentlyFailed(): boolean {
+  try {
+    const at = Number(localStorage.getItem(SAFETY_FAIL_KEY));
+    return Number.isFinite(at) && at > 0 && Date.now() - at < SAFETY_RETRY_MS;
+  } catch {
+    return false;
+  }
+}
+
+function markCloudFailed() {
+  try {
+    localStorage.setItem(SAFETY_FAIL_KEY, String(Date.now()));
+  } catch {
+    /* private mode — the in-memory mode still degrades for this page */
+  }
+}
+
+function clearCloudFailed() {
+  try {
+    localStorage.removeItem(SAFETY_FAIL_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+let mode: SafetyMode = supabase && !cloudRecentlyFailed() ? 'supabase' : 'server';
 
 /** Current storage mode. Can downgrade to `local` if the store is unreachable. */
 export function currentMode(): SafetyMode {
@@ -217,11 +245,15 @@ export async function loadSafety(): Promise<SafetyState> {
   if (!sb) return readSafetyCache();
 
   try {
-    return await cloudLoadSafety(sb);
+    const state = await cloudLoadSafety(sb);
+    clearCloudFailed();
+    return state;
   } catch {
     // Keys are present but the project cannot serve the hub (for example the
     // tables were never created). Degrade to the app server store so guardian
-    // settings keep working instead of silently failing.
+    // settings keep working instead of silently failing — and remember it, so
+    // the next load does not wait on the cloud again.
+    markCloudFailed();
     mode = 'server';
     const snapshot = await serverSnapshot();
     writeSafetyCache(snapshot.state);
