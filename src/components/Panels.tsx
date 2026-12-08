@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import type { Task } from '../lib/types';
+import { useEffect, useRef, useState } from 'react';
+import type { HubData, Task } from '../lib/types';
+import { downloadBackup, parseBackup } from '../lib/backup';
 import { music, STYLE_NAMES, type StyleName } from '../lib/music';
 import { downloadICS } from '../lib/ics';
 import { buildShareUrl } from '../lib/share';
@@ -215,20 +216,75 @@ export function SharePanel({ tasks, readOnly }: { tasks: Task[]; readOnly?: bool
 
 export function DataPanel({
   mode,
+  data,
   onReset,
+  onImport,
 }: {
   mode: 'cloud' | 'server' | 'local';
+  data: HubData;
   onReset: () => Promise<void>;
+  onImport: (data: HubData) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
 
   async function reset() {
     const scope =
       mode === 'cloud' ? 'the shared database' : mode === 'server' ? 'the shared hub' : 'this browser';
     if (!window.confirm(`Clear all tasks, chat and video links from ${scope}?`)) return;
     setBusy(true);
+    setMessage('');
     try {
       await onReset();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function exportData() {
+    downloadBackup(data);
+    setMessage('Backup saved. Keep the file anywhere — it restores tasks, chat and video links.');
+  }
+
+  async function restore(file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const parsed = parseBackup(await file.text());
+      await onImport(parsed);
+      setMessage(
+        `Restored ${parsed.tasks.length} tasks, ${parsed.messages.length} chat messages and ${parsed.videos.length} video links.`,
+      );
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'That backup could not be restored.');
+    } finally {
+      setBusy(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  }
+
+  async function downloadStandalone() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch('/api/standalone');
+      if (!response.ok) throw new Error('unavailable');
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'pulse-project-hub.html';
+      link.click();
+      URL.revokeObjectURL(url);
+      setMessage(
+        'Single-file copy saved. Upload it to any free static host, or open it directly — it needs no server.',
+      );
+    } catch {
+      setMessage(
+        'This page is not being served by the app’s own server, so the single-file copy can only be downloaded from your app URL.',
+      );
     } finally {
       setBusy(false);
     }
@@ -238,10 +294,28 @@ export function DataPanel({
     <section className="card">
       <h2>Data</h2>
       <div className="row">
+        <button type="button" className="ghost small" onClick={exportData} disabled={busy}>
+          Save a backup
+        </button>
+        <button
+          type="button"
+          className="ghost small"
+          onClick={() => fileRef.current?.click()}
+          disabled={busy}
+        >
+          Restore a backup
+        </button>
         <button type="button" className="ghost small" onClick={reset} disabled={busy}>
-          {busy ? 'Clearing…' : 'Reset'}
+          {busy ? 'Working…' : 'Reset'}
         </button>
       </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="application/json,.json"
+        hidden
+        onChange={(event) => void restore(event.target.files?.[0])}
+      />
       <div className="muted small spaced-top">
         {mode === 'cloud'
           ? 'Stored in your shared Supabase project.'
@@ -249,6 +323,15 @@ export function DataPanel({
             ? "Stored on this app's own server, so every device sees the same hub. This browser keeps a backup and restores it after a redeploy."
             : 'Stored in this browser only.'}
       </div>
+      <hr />
+      <div className="muted small spaced-bottom">
+        Keep working even without this hosting: the single-file copy runs on any free static host, or
+        straight from the downloaded file, and keeps its data in that browser.
+      </div>
+      <button type="button" className="ghost small" onClick={downloadStandalone} disabled={busy}>
+        Download single-file copy
+      </button>
+      {message && <div className="muted small spaced-top">{message}</div>}
     </section>
   );
 }

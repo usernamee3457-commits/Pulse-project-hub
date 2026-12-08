@@ -382,6 +382,33 @@ function compress(req, body, ext) {
   return { body, encoding: null };
 }
 
+/**
+ * Builds one self-contained HTML file: the same app with its script and styles
+ * inlined, so it keeps working with no server at all — upload it to any free
+ * static host, or open it straight from the disk. Without an API to talk to it
+ * falls back to storing everything in that browser.
+ */
+async function standaloneHtml() {
+  let html = await readFile(join(root, 'index.html'), 'utf8');
+
+  const scriptTag = html.match(/<script[^>]*src="(\/assets\/[^"]+\.js)"[^>]*><\/script>/);
+  if (scriptTag) {
+    const js = await readFile(join(root, scriptTag[1].replace(/^\//, '')), 'utf8');
+    html = html.replace(
+      scriptTag[0],
+      `<script type="module">${js.replace(/<\/script/gi, '<\\/script')}</script>`,
+    );
+  }
+
+  const cssTag = html.match(/<link[^>]*href="(\/assets\/[^"]+\.css)"[^>]*>/);
+  if (cssTag) {
+    const css = await readFile(join(root, cssTag[1].replace(/^\//, '')), 'utf8');
+    html = html.replace(cssTag[0], `<style>${css}</style>`);
+  }
+
+  return html;
+}
+
 async function serveIndex(req, res) {
   const html = await readFile(join(root, 'index.html'), 'utf8');
   const packed = compress(req, Buffer.from(html.replace('</head>', `${configScript}</head>`), 'utf8'), '.html');
@@ -422,6 +449,22 @@ const server = createServer(async (req, res) => {
     if (filePath !== root && !filePath.startsWith(root + sep)) {
       res.writeHead(403);
       res.end('Forbidden');
+      return;
+    }
+
+    if (pathname === '/api/standalone') {
+      try {
+        const html = await standaloneHtml();
+        res.writeHead(200, {
+          'content-type': MIME['.html'],
+          'content-disposition': 'attachment; filename="pulse-project-hub.html"',
+          'cache-control': 'no-cache',
+          'x-content-type-options': 'nosniff',
+        });
+        res.end(html);
+      } catch {
+        sendJson(res, 500, { error: 'the single-file copy is not built yet' });
+      }
       return;
     }
 

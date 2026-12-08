@@ -216,7 +216,12 @@ export default function App() {
             onViolation={handleViolation}
           />
           <SharePanel tasks={tasks} readOnly={readOnly} />
-          <DataPanel mode={hub.mode} onReset={hub.actions.reset} />
+          <DataPanel
+            mode={hub.mode}
+            data={{ tasks, messages: hub.messages, videos: hub.videos }}
+            onReset={hub.actions.reset}
+            onImport={hub.actions.importData}
+          />
           <ConnectionPanel />
         </aside>
       </main>
