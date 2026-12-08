@@ -219,7 +219,7 @@ check('the review log is capped instead of growing forever', () => {
   assert.equal(db.stats().safety_events, 25);
 });
 
-check('the schema rejects a bad priority and a bad date', () => {
+check('the schema rejects an unknown priority', () => {
   assert.throws(() =>
     db.writeHub({
       tasks: [{ id: 'bad', name: 'Bad row', owner: 'Sam', due: '', priority: 'Urgent', done: false }],
@@ -227,6 +227,9 @@ check('the schema rejects a bad priority and a bad date', () => {
       videos: [],
     }),
   );
+});
+
+check('the schema rejects an impossible date', () => {
   assert.throws(() =>
     db.writeHub({
       tasks: [{ id: 'bad2', name: 'Bad date', owner: 'Sam', due: '2026-13-99', priority: 'High', done: false }],
