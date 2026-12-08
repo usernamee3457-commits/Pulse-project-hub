@@ -15,7 +15,42 @@ import { pollIntervalMs } from './lite';
  *               this browser's local storage.
  */
 
-let mode: StorageMode = cloudConfigured ? 'cloud' : 'server';
+const CLOUD_FAIL_KEY = 'pulse_hub_cloud_fail_v1';
+/** How long a failed cloud attempt is remembered before Supabase is retried. */
+const CLOUD_RETRY_MS = 10 * 60 * 1000;
+
+function cloudRecentlyFailed(): boolean {
+  try {
+    const at = Number(localStorage.getItem(CLOUD_FAIL_KEY));
+    return Number.isFinite(at) && at > 0 && Date.now() - at < CLOUD_RETRY_MS;
+  } catch {
+    return false;
+  }
+}
+
+function markCloudFailed() {
+  try {
+    localStorage.setItem(CLOUD_FAIL_KEY, String(Date.now()));
+  } catch {
+    /* private mode — this page still degrades through the in-memory mode */
+  }
+}
+
+function clearCloudFailed() {
+  try {
+    localStorage.removeItem(CLOUD_FAIL_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Supabase is preferred only while it is actually answering. A recent failure
+ * (tables never created, request blocked, slow network) is remembered, so the
+ * hub opens straight from its own server database instead of waiting on the
+ * cloud attempt again on every load.
+ */
+let mode: StorageMode = cloudConfigured && !cloudRecentlyFailed() ? 'cloud' : 'server';
 
 /** Current mode. Can downgrade to `local` if the API turns out to be missing. */
 export function currentMode(): StorageMode {
@@ -383,6 +418,7 @@ export async function loadData(): Promise<HubData> {
     const sb = supabase;
     try {
       const cloud = await loadCloud();
+      clearCloudFailed();
       if (sb) {
         const migrated = await migrateExistingData(sb, cloud).catch(() => false);
         if (migrated) return await loadCloud();
@@ -393,6 +429,7 @@ export async function loadData(): Promise<HubData> {
       // the tables were never created). Degrade to the app server store so the
       // hub keeps working instead of showing an empty, broken board.
       cloudFailure = err instanceof Error ? err.message : 'The shared database is unreachable.';
+      markCloudFailed();
       mode = 'server';
     }
   }
