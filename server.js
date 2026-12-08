@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 
 const root = resolve(fileURLToPath(new URL('./dist/', import.meta.url)));
 const port = Number(process.env.PORT || 3000);
@@ -363,14 +364,36 @@ async function handleHubApi(req, res, url) {
   return true;
 }
 
-async function serveIndex(res) {
+/* Responses are compressed on the way out: a slow link then downloads roughly a
+   third of the bytes. Assets are hashed and cached, so this costs little. */
+const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.txt', '.map']);
+const MIN_COMPRESS_BYTES = 1024;
+
+function compress(req, body, ext) {
+  if (!Buffer.isBuffer(body) || body.length < MIN_COMPRESS_BYTES) return { body, encoding: null };
+  if (!COMPRESSIBLE.has(ext)) return { body, encoding: null };
+  const accept = String(req.headers['accept-encoding'] || '');
+  try {
+    if (/\bbr\b/.test(accept)) return { body: brotliCompressSync(body), encoding: 'br' };
+    if (/\bgzip\b/.test(accept)) return { body: gzipSync(body), encoding: 'gzip' };
+  } catch {
+    /* compression must never break a response */
+  }
+  return { body, encoding: null };
+}
+
+async function serveIndex(req, res) {
   const html = await readFile(join(root, 'index.html'), 'utf8');
-  res.writeHead(200, {
+  const packed = compress(req, Buffer.from(html.replace('</head>', `${configScript}</head>`), 'utf8'), '.html');
+  const headers = {
     'content-type': MIME['.html'],
     'cache-control': 'no-cache',
     'x-content-type-options': 'nosniff',
-  });
-  res.end(html.replace('</head>', `${configScript}</head>`));
+    vary: 'accept-encoding',
+  };
+  if (packed.encoding) headers['content-encoding'] = packed.encoding;
+  res.writeHead(200, headers);
+  res.end(packed.body);
 }
 
 const server = createServer(async (req, res) => {
@@ -403,24 +426,28 @@ const server = createServer(async (req, res) => {
     }
 
     if (pathname === '/index.html') {
-      await serveIndex(res);
+      await serveIndex(req, res);
       return;
     }
 
     try {
-      const body = await readFile(filePath);
+      const raw = await readFile(filePath);
       const ext = extname(filePath).toLowerCase();
       const immutable = pathname.startsWith('/assets/');
-      res.writeHead(200, {
+      const packed = compress(req, raw, ext);
+      const headers = {
         'content-type': MIME[ext] || 'application/octet-stream',
         'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
         'x-content-type-options': 'nosniff',
-      });
+        vary: 'accept-encoding',
+      };
+      if (packed.encoding) headers['content-encoding'] = packed.encoding;
+      res.writeHead(200, headers);
       if (req.method === 'HEAD') res.end();
-      else res.end(body);
+      else res.end(packed.body);
     } catch {
       // SPA fallback for unknown paths
-      await serveIndex(res);
+      await serveIndex(req, res);
     }
   } catch (error) {
     res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
