@@ -107,22 +107,22 @@ export default function App() {
           {hub.mode === 'cloud'
             ? 'Saved permanently'
             : hub.mode === 'server'
-              ? 'Temporary storage'
+              ? 'Hub database'
               : 'This browser only'}
         </span>
       </header>
 
       {hub.mode === 'server' && !readOnly && (
         <div className="banner warn">
-          Saved on the app server, not the database — a redeploy clears it, but this browser keeps
-          a backup and puts it back automatically when you reopen the hub.{' '}
+          Saved in the hub's own database on the app server. A redeploy clears that file, but
+          this browser keeps a backup and puts it back automatically when you reopen the hub.{' '}
           {cloudFailureReason() ? (
             <>
-              The database rejected the request: <code>{cloudFailureReason()}</code>. Creating the
-              missing tables makes this permanent.
+              The shared database rejected the request: <code>{cloudFailureReason()}</code>. Creating
+              the missing tables makes this permanent.
             </>
           ) : (
-            'Connect the database to keep it permanently.'
+            'Save a backup from Data below to keep a copy you control.'
           )}
         </div>
       )}
