@@ -406,6 +406,9 @@ async function standaloneHtml() {
     html = html.replace(cssTag[0], `<style>${css}</style>`);
   }
 
+  // Nothing may point back at /assets, or the copy would be missing files.
+  html = html.replace(/<link[^>]*rel="modulepreload"[^>]*>/g, '');
+
   return html;
 }
 

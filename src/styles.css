@@ -944,3 +944,46 @@ body[data-theme='blueprint'] select {
 .nowrap {
   white-space: nowrap;
 }
+
+/* Tap-to-play video facade: nothing is downloaded from the video host until the
+   person presses it, so a video link costs no data at all until it is wanted. */
+.video-facade {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 14px 16px;
+  border: 1px dashed var(--border, #d8d2c4);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text, inherit);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.video-facade:hover,
+.video-facade:focus-visible {
+  border-color: var(--accent, #8b5a2b);
+}
+
+.video-facade-play {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--accent, #8b5a2b);
+  color: #fff;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.video-facade-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
