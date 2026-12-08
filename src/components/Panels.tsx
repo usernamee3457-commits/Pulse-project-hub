@@ -290,6 +290,32 @@ export function DataPanel({
     }
   }
 
+  async function copySetupSql() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch('/api/schema-sql');
+      if (!response.ok) throw new Error('unavailable');
+      const sql = await response.text();
+      try {
+        await navigator.clipboard.writeText(sql);
+        setMessage(
+          'Database setup SQL copied. Paste it into your Supabase SQL Editor and press Run: it creates the tables, rules and shared settings, and never deletes existing data.',
+        );
+      } catch {
+        setMessage(
+          'The clipboard is blocked in this browser, so the SQL could not be copied. Open the app URL and save /api/schema-sql as a file instead.',
+        );
+      }
+    } catch {
+      setMessage(
+        'This page is not being served by the app’s own server, so the setup SQL cannot be fetched here.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="card">
       <h2>Data</h2>
@@ -330,6 +356,14 @@ export function DataPanel({
       </div>
       <button type="button" className="ghost small" onClick={downloadStandalone} disabled={busy}>
         Download single-file copy
+      </button>
+      <hr />
+      <div className="muted small spaced-bottom">
+        Moving the hub onto your own Supabase project: copy the setup SQL and run it once in the
+        Supabase SQL Editor. It is safe to run more than once and never deletes data.
+      </div>
+      <button type="button" className="ghost small" onClick={copySetupSql} disabled={busy}>
+        Copy database setup SQL
       </button>
       {message && <div className="muted small spaced-top">{message}</div>}
     </section>

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 
 const root = resolve(fileURLToPath(new URL('./dist/', import.meta.url)));
+const schemaPath = resolve(fileURLToPath(new URL('./supabase/schema.sql', import.meta.url)));
 const port = Number(process.env.PORT || 3000);
 const host = '0.0.0.0';
 
@@ -453,6 +454,23 @@ const server = createServer(async (req, res) => {
     if (filePath !== root && !filePath.startsWith(root + sep)) {
       res.writeHead(403);
       res.end('Forbidden');
+      return;
+    }
+
+    /* The hub carries its own database setup SQL, so the app can hand the owner
+       the exact script any time — no expiring link, no copy-paste from chat. */
+    if (pathname === '/api/schema-sql') {
+      try {
+        const sql = await readFile(schemaPath, 'utf8');
+        res.writeHead(200, {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'no-cache',
+          'x-content-type-options': 'nosniff',
+        });
+        res.end(sql);
+      } catch {
+        sendJson(res, 404, { error: 'schema unavailable' });
+      }
       return;
     }
 
