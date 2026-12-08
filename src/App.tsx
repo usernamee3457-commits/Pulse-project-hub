@@ -8,6 +8,7 @@ import { DataPanel, MusicPanel, SharePanel, ThemePanel } from './components/Pane
 import { SafetyPanel } from './components/SafetyPanel';
 import { SchoolworkTimer } from './components/SchoolworkTimer';
 import { useHub } from './lib/useHub';
+import { cloudFailureReason } from './lib/data';
 import { useSafety } from './lib/safety';
 import { readShareHash } from './lib/share';
 import { notificationsSupported, notifyDueTasks } from './lib/notifications';
@@ -114,7 +115,15 @@ export default function App() {
       {hub.mode === 'server' && !readOnly && (
         <div className="banner warn">
           Saved on the app server, not the database — this data is cleared whenever the app is
-          redeployed. Connect the database to keep it permanently.
+          redeployed.{' '}
+          {cloudFailureReason() ? (
+            <>
+              The database rejected the request: <code>{cloudFailureReason()}</code>. Creating the
+              missing tables makes this permanent.
+            </>
+          ) : (
+            'Connect the database to keep it permanently.'
+          )}
         </div>
       )}
 
