@@ -394,16 +394,17 @@ async function standaloneHtml() {
   const scriptTag = html.match(/<script[^>]*src="(\/assets\/[^"]+\.js)"[^>]*><\/script>/);
   if (scriptTag) {
     const js = await readFile(join(root, scriptTag[1].replace(/^\//, '')), 'utf8');
+    // A replacer function, so `$&`-style sequences inside the bundle stay literal.
     html = html.replace(
       scriptTag[0],
-      `<script type="module">${js.replace(/<\/script/gi, '<\\/script')}</script>`,
+      () => `<script type="module">${js.replace(/<\/script/gi, '<\\/script')}</script>`,
     );
   }
 
   const cssTag = html.match(/<link[^>]*href="(\/assets\/[^"]+\.css)"[^>]*>/);
   if (cssTag) {
     const css = await readFile(join(root, cssTag[1].replace(/^\//, '')), 'utf8');
-    html = html.replace(cssTag[0], `<style>${css}</style>`);
+    html = html.replace(cssTag[0], () => `<style>${css}</style>`);
   }
 
   // Nothing may point back at /assets, or the copy would be missing files.
