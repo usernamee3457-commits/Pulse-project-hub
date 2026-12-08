@@ -15,6 +15,7 @@ ENV NODE_ENV=production \
     PORT=3021
 COPY --from=build /app/dist ./dist
 COPY server.js ./server.js
+COPY server ./server
 COPY supabase ./supabase
 COPY package.json ./package.json
 USER node
