@@ -159,6 +159,97 @@ async function loadCloud(): Promise<HubData> {
   };
 }
 
+const CLOUD_MIGRATED_KEY = 'pulse_hub_cloud_migrated_v1';
+
+async function insertRows(query: PromiseLike<{ error: { message: string } | null }>): Promise<void> {
+  const { error } = await query;
+  if (error) throw new Error(error.message);
+}
+
+/**
+ * Moves data that was saved before the database was usable into Supabase.
+ *
+ * Runs once per browser and only while the tables are still empty, so it can
+ * never overwrite rows another device already stored. The temporary app-server
+ * snapshot is the preferred source (it holds what every device has seen); this
+ * browser's local snapshot is the fallback. Returns true when rows were copied.
+ */
+async function migrateExistingData(
+  sb: NonNullable<typeof supabase>,
+  cloud: HubData,
+): Promise<boolean> {
+  if (cloud.tasks.length || cloud.messages.length || cloud.videos.length) return false;
+
+  let alreadyDone = false;
+  try {
+    alreadyDone = Boolean(localStorage.getItem(CLOUD_MIGRATED_KEY));
+  } catch {
+    alreadyDone = false;
+  }
+  if (alreadyDone) return false;
+
+  const hasRows = (data: HubData | null) =>
+    Boolean(data && (data.tasks.length || data.messages.length || data.videos.length));
+
+  let source: HubData | null = null;
+  try {
+    source = normalizeHub(await requestJson<HubPayload>('/api/hub'));
+  } catch {
+    source = null;
+  }
+
+  if (!hasRows(source)) {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      source = raw ? normalizeHub(JSON.parse(raw) as Partial<HubData>) : null;
+    } catch {
+      source = null;
+    }
+  }
+
+  if (!source || !hasRows(source)) return false;
+
+  if (source.tasks.length) {
+    await insertRows(
+      sb.from('pulse_tasks').insert(
+        source.tasks.map((task) => ({
+          name: task.name,
+          owner: task.owner,
+          due_date: task.due || null,
+          priority: task.priority,
+          done: task.done,
+          created_at: task.createdAt,
+        })),
+      ),
+    );
+  }
+  if (source.messages.length) {
+    await insertRows(
+      sb.from('pulse_messages').insert(
+        source.messages.map((message) => ({
+          author: message.author,
+          body: message.body,
+          created_at: message.createdAt,
+        })),
+      ),
+    );
+  }
+  if (source.videos.length) {
+    await insertRows(
+      sb.from('pulse_videos').insert(
+        source.videos.map((video) => ({ url: video.url, created_at: video.createdAt })),
+      ),
+    );
+  }
+
+  try {
+    localStorage.setItem(CLOUD_MIGRATED_KEY, new Date().toISOString());
+  } catch {
+    /* the copy already happened; the marker is only an optimisation */
+  }
+  return true;
+}
+
 /* ------------------------------------------------------------------ */
 /* App server store                                                    */
 /* ------------------------------------------------------------------ */
@@ -257,8 +348,14 @@ export function cloudFailureReason(): string | null {
 
 export async function loadData(): Promise<HubData> {
   if (mode === 'cloud') {
+    const sb = supabase;
     try {
-      return await loadCloud();
+      const cloud = await loadCloud();
+      if (sb) {
+        const migrated = await migrateExistingData(sb, cloud).catch(() => false);
+        if (migrated) return await loadCloud();
+      }
+      return cloud;
     } catch (err) {
       // The keys are present but the project cannot serve the hub (for example
       // the tables were never created). Degrade to the app server store so the
