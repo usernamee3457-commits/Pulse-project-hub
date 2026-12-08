@@ -216,6 +216,20 @@ export async function loadSafety(): Promise<SafetyState> {
   const sb = supabase;
   if (!sb) return readSafetyCache();
 
+  try {
+    return await cloudLoadSafety(sb);
+  } catch {
+    // Keys are present but the project cannot serve the hub (for example the
+    // tables were never created). Degrade to the app server store so guardian
+    // settings keep working instead of silently failing.
+    mode = 'server';
+    const snapshot = await serverSnapshot();
+    writeSafetyCache(snapshot.state);
+    return snapshot.state;
+  }
+}
+
+async function cloudLoadSafety(sb: NonNullable<typeof supabase>): Promise<SafetyState> {
   const { data, error } = await sb
     .from('pulse_safety')
     .select('*')
