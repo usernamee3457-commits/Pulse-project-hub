@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -46,10 +46,103 @@ const runtimeConfig = {
   ).trim(),
 };
 
-const configScript = `<script>window.__PULSE_ENV__=${JSON.stringify(runtimeConfig).replace(
-  /</g,
-  '\\u003c',
-)};</script>`;
+const configScriptFor = (nonce) =>
+  `<script nonce="${nonce}">window.__PULSE_ENV__=${JSON.stringify(runtimeConfig).replace(
+    /</g,
+    '\\u003c',
+  )};</script>`;
+
+/* -------------------------------------------------------------------------- */
+/* Request hardening                                                          */
+/*                                                                            */
+/* The hub has no accounts, so the hosting password is the only front door.    */
+/* These checks keep that door meaningful: a page on another site cannot act   */
+/* on an open tab, a flood cannot overwrite the shared store, and the browser  */
+/* is told not to frame, sniff or leak where the hub was opened from.          */
+/* -------------------------------------------------------------------------- */
+
+const SECURITY_HEADERS = {
+  'referrer-policy': 'no-referrer',
+  'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  'strict-transport-security': 'max-age=31536000',
+  'cross-origin-opener-policy': 'same-origin',
+};
+
+/* Only what the hub actually uses: its own assets, Supabase for the database
+   mode, YouTube/Vimeo players for a video someone tapped, and blob URLs for a
+   locally chosen clip. Everything else is refused by the browser. */
+const CSP = [
+  "default-src 'self'",
+  "base-uri 'none'",
+  "object-src 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' blob: https:",
+  "font-src 'self' data:",
+  "style-src 'self' 'unsafe-inline'",
+  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+  'frame-src https://youtube.com https://*.youtube.com https://youtube-nocookie.com https://*.youtube-nocookie.com https://player.vimeo.com',
+];
+
+function contentSecurityPolicy(nonce) {
+  return [...CSP, `script-src 'self' 'nonce-${nonce}'`].join('; ');
+}
+
+/* Counters per client. These ceilings sit far above normal use — the app polls
+   twice every five seconds — but far below anything that could rewrite or fill
+   the shared store. */
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX = { read: 900, write: 120 };
+const rateBuckets = new Map();
+
+function rateLimit(req, kind) {
+  const ip = req.socket.remoteAddress || 'unknown';
+  const key = `${kind}:${ip}`;
+  const now = Date.now();
+  const bucket = rateBuckets.get(key);
+  if (!bucket || now > bucket.reset) {
+    if (rateBuckets.size > 5000) rateBuckets.clear();
+    rateBuckets.set(key, { count: 1, reset: now + RATE_WINDOW_MS });
+    return false;
+  }
+  bucket.count += 1;
+  return bucket.count > RATE_MAX[kind];
+}
+
+/* A write is accepted only from the hub's own page: browsers attach Origin and
+   Sec-Fetch-Site, so a form or fetch from another site is refused. The JSON
+   content type is required too, which a cross-origin page cannot send without
+   a preflight this server never grants. */
+function crossSite(req) {
+  const site = String(req.headers['sec-fetch-site'] || '');
+  if (site && site !== 'same-origin' && site !== 'none') return true;
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try {
+    return new URL(origin).host !== req.headers.host;
+  } catch {
+    return true;
+  }
+}
+
+function guardWrite(req, res) {
+  if (crossSite(req)) {
+    sendJson(res, 403, { error: 'cross-site write refused' });
+    return false;
+  }
+  if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) {
+    sendJson(res, 415, { error: 'expected application/json' });
+    return false;
+  }
+  if (rateLimit(req, 'write')) {
+    sendJson(res, 429, { error: 'too many writes, try again shortly' });
+    return false;
+  }
+  return true;
+}
 
 /* -------------------------------------------------------------------------- */
 /* Shared safety store                                                        */
@@ -179,10 +272,15 @@ async function handleSafetyApi(req, res, url) {
 
   if (url.pathname === '/api/safety') {
     if (req.method === 'GET' || req.method === 'HEAD') {
+      if (rateLimit(req, 'read')) {
+        sendJson(res, 429, { error: 'too many requests' });
+        return true;
+      }
       sendJson(res, 200, current);
       return true;
     }
     if (req.method === 'PUT') {
+      if (!guardWrite(req, res)) return true;
       let body;
       try {
         body = await readJsonBody(req);
@@ -207,6 +305,7 @@ async function handleSafetyApi(req, res, url) {
       res.end('Method Not Allowed');
       return true;
     }
+    if (!guardWrite(req, res)) return true;
     let body;
     try {
       body = await readJsonBody(req);
@@ -330,6 +429,10 @@ async function handleHubApi(req, res, url) {
   const current = await loadHub();
 
   if (req.method === 'GET' || req.method === 'HEAD') {
+    if (rateLimit(req, 'read')) {
+      sendJson(res, 429, { error: 'too many requests' });
+      return true;
+    }
     sendJson(res, 200, current);
     return true;
   }
@@ -339,6 +442,8 @@ async function handleHubApi(req, res, url) {
     res.end('Method Not Allowed');
     return true;
   }
+
+  if (!guardWrite(req, res)) return true;
 
   let body;
   try {
@@ -416,11 +521,17 @@ async function standaloneHtml() {
 
 async function serveIndex(req, res) {
   const html = await readFile(join(root, 'index.html'), 'utf8');
-  const packed = compress(req, Buffer.from(html.replace('</head>', `${configScript}</head>`), 'utf8'), '.html');
+  const nonce = randomBytes(16).toString('base64');
+  const packed = compress(
+    req,
+    Buffer.from(html.replace('</head>', `${configScriptFor(nonce)}</head>`), 'utf8'),
+    '.html',
+  );
   const headers = {
     'content-type': MIME['.html'],
     'cache-control': 'no-cache',
     'x-content-type-options': 'nosniff',
+    'content-security-policy': contentSecurityPolicy(nonce),
     vary: 'accept-encoding',
   };
   if (packed.encoding) headers['content-encoding'] = packed.encoding;
@@ -430,6 +541,9 @@ async function serveIndex(req, res) {
 
 const server = createServer(async (req, res) => {
   try {
+    // Baseline hardening for every response, including errors and API replies.
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
     if (url.pathname === '/healthz') {
@@ -447,7 +561,14 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    let pathname = decodeURIComponent(url.pathname);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
     if (pathname.endsWith('/')) pathname += 'index.html';
 
     const filePath = normalize(join(root, pathname));
