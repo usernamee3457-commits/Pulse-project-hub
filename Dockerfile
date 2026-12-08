@@ -10,12 +10,12 @@ RUN npm run build
 
 FROM node:26-alpine AS runtime
 WORKDIR /app
-RUN echo "os-refresh 2026-12-06" && apk upgrade --no-cache
+RUN echo "os-refresh 2026-12-08" && apk upgrade --no-cache
 ENV NODE_ENV=production \
-    PORT=3000
+    PORT=3021
 COPY --from=build /app/dist ./dist
 COPY server.js ./server.js
 COPY package.json ./package.json
 USER node
-EXPOSE 3000
+EXPOSE 3021
 CMD ["node", "server.js"]
