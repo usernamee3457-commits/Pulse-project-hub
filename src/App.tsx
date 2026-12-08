@@ -102,14 +102,21 @@ export default function App() {
           <h1>Pulse Project Hub</h1>
           <p>Track projects, chat, and stream. Works anywhere, no account needed.</p>
         </div>
-        <span className="mode-badge">
+        <span className={`mode-badge ${hub.mode === 'server' ? 'temp' : ''}`}>
           {hub.mode === 'cloud'
-            ? 'Shared database'
+            ? 'Saved permanently'
             : hub.mode === 'server'
-              ? 'Shared with everyone'
+              ? 'Temporary storage'
               : 'This browser only'}
         </span>
       </header>
+
+      {hub.mode === 'server' && !readOnly && (
+        <div className="banner warn">
+          Saved on the app server, not the database — this data is cleared whenever the app is
+          redeployed. Connect the database to keep it permanently.
+        </div>
+      )}
 
       {shared && (
         <div className="banner">
