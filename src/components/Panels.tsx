@@ -239,7 +239,7 @@ export function DataPanel({
         {mode === 'cloud'
           ? 'Stored in your shared Supabase project.'
           : mode === 'server'
-            ? "Stored on this app's own server, so every device sees the same hub."
+            ? "Stored on this app's own server, so every device sees the same hub. This browser keeps a backup and restores it after a redeploy."
             : 'Stored in this browser only.'}
       </div>
     </section>

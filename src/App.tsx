@@ -114,8 +114,8 @@ export default function App() {
 
       {hub.mode === 'server' && !readOnly && (
         <div className="banner warn">
-          Saved on the app server, not the database — this data is cleared whenever the app is
-          redeployed.{' '}
+          Saved on the app server, not the database — a redeploy clears it, but this browser keeps
+          a backup and puts it back automatically when you reopen the hub.{' '}
           {cloudFailureReason() ? (
             <>
               The database rejected the request: <code>{cloudFailureReason()}</code>. Creating the
@@ -224,7 +224,7 @@ export default function App() {
         {hub.mode === 'cloud'
           ? 'Tasks, chat and video links are shared through your Supabase project.'
           : hub.mode === 'server'
-            ? "Tasks, chat and video links are shared through this app's own server, so every device sees the same hub. A redeploy clears them; connect Supabase to keep them permanently."
+            ? "Tasks, chat and video links are shared through this app's own server, so every device sees the same hub. A redeploy clears them, then this browser restores its backup; connect Supabase to keep them permanently."
             : 'Tasks, chat and video links are stored in this browser. Add Supabase keys to share them with your team.'}
       </footer>
     </div>
