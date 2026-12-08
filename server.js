@@ -1,10 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
+import { openHubDb } from './server/db.js';
 
 const root = resolve(fileURLToPath(new URL('./dist/', import.meta.url)));
 const schemaPath = resolve(fileURLToPath(new URL('./supabase/schema.sql', import.meta.url)));
@@ -154,16 +155,15 @@ function guardWrite(req, res) {
 /* -------------------------------------------------------------------------- */
 
 const DATA_DIR = (process.env.PULSE_DATA_DIR || join(tmpdir(), 'pulse-hub')).trim();
-const SAFETY_FILE = join(DATA_DIR, 'safety.json');
-const HUB_FILE = join(DATA_DIR, 'hub.json');
 const EVENT_LIMIT = 25;
 const HUB_LIMITS = { tasks: 500, messages: 300, videos: 100 };
 const MAX_MESSAGE = 1200;
-const DEFAULT_STATE = { ageBand: 'teen', strikes: 0, blockedUntil: null, removed: false };
 
-let store = null;
-let hubStore = null;
-let writeChain = Promise.resolve();
+/* The hub keeps its own relational database. SQLite ships inside Node itself, so
+   the file is created on first boot with nothing to install, no account to
+   create and no SQL for the owner to run anywhere. Any JSON snapshot written by
+   an earlier version is imported once, automatically. */
+const db = openHubDb(DATA_DIR);
 
 function asBand(value) {
   return value === 'kid' || value === 'adult' ? value : 'teen';
@@ -207,45 +207,6 @@ function sanitizeEvents(input) {
   });
 }
 
-async function loadStore() {
-  if (store) return store;
-  try {
-    const raw = await readFile(SAFETY_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    store = {
-      state: sanitizeState(parsed.state),
-      events: sanitizeEvents(parsed.events),
-      revision: asCount(parsed.revision, Number.MAX_SAFE_INTEGER) || 1,
-    };
-  } catch {
-    store = { state: { ...DEFAULT_STATE }, events: [], revision: 1 };
-  }
-  return store;
-}
-
-/** Writes a whole snapshot through a temp file so a crash cannot tear it. */
-function writeSnapshot(file, snapshot) {
-  writeChain = writeChain
-    .then(async () => {
-      await mkdir(DATA_DIR, { recursive: true });
-      const temp = `${file}.${process.pid}.tmp`;
-      await writeFile(temp, snapshot, 'utf8');
-      await rename(temp, file);
-    })
-    .catch((error) => {
-      console.error('store write failed:', error instanceof Error ? error.message : error);
-    });
-  return writeChain;
-}
-
-function persist() {
-  return writeSnapshot(SAFETY_FILE, JSON.stringify(store));
-}
-
-function persistHub() {
-  return writeSnapshot(HUB_FILE, JSON.stringify(hubStore));
-}
-
 function sendJson(res, status, payload) {
   res.writeHead(status, {
     'content-type': MIME['.json'],
@@ -268,15 +229,13 @@ async function readJsonBody(req, limit = 8192) {
 }
 
 async function handleSafetyApi(req, res, url) {
-  const current = await loadStore();
-
   if (url.pathname === '/api/safety') {
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (rateLimit(req, 'read')) {
         sendJson(res, 429, { error: 'too many requests' });
         return true;
       }
-      sendJson(res, 200, current);
+      sendJson(res, 200, db.readSafety());
       return true;
     }
     if (req.method === 'PUT') {
@@ -288,10 +247,7 @@ async function handleSafetyApi(req, res, url) {
         sendJson(res, 400, { error: 'invalid body' });
         return true;
       }
-      current.state = sanitizeState(body);
-      current.revision += 1;
-      await persist();
-      sendJson(res, 200, current);
+      sendJson(res, 200, db.writeSafety(sanitizeState(body)));
       return true;
     }
     res.writeHead(405, { allow: 'GET, PUT' });
@@ -313,18 +269,11 @@ async function handleSafetyApi(req, res, url) {
       sendJson(res, 400, { error: 'invalid body' });
       return true;
     }
-    current.events = [
-      {
-        id: randomUUID(),
-        reason: asText(body.reason, 120) || 'inappropriate content',
-        surface: asText(body.surface, 32) || 'chat',
-        createdAt: new Date().toISOString(),
-      },
-      ...current.events,
-    ].slice(0, EVENT_LIMIT);
-    current.revision += 1;
-    await persist();
-    sendJson(res, 200, current);
+    sendJson(
+      res,
+      200,
+      db.addSafetyEvent({ reason: asText(body.reason, 120), surface: asText(body.surface, 32) }),
+    );
     return true;
   }
 
