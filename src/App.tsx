@@ -4,7 +4,7 @@ import { TaskBoard } from './components/TaskBoard';
 import { Reminders } from './components/Reminders';
 import { Videos } from './components/Videos';
 import { Chat } from './components/Chat';
-import { DataPanel, MusicPanel, SharePanel, ThemePanel } from './components/Panels';
+import { ConnectionPanel, DataPanel, MusicPanel, SharePanel, ThemePanel } from './components/Panels';
 import { SafetyPanel } from './components/SafetyPanel';
 import { SchoolworkTimer } from './components/SchoolworkTimer';
 import { useHub } from './lib/useHub';
@@ -217,6 +217,7 @@ export default function App() {
           />
           <SharePanel tasks={tasks} readOnly={readOnly} />
           <DataPanel mode={hub.mode} onReset={hub.actions.reset} />
+          <ConnectionPanel />
         </aside>
       </main>
 

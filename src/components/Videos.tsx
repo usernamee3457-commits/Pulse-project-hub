@@ -21,29 +21,45 @@ interface LocalClip {
 const DIRECT_FILE = /\.(mp4|webm|ogg|ogv|m4v|mov)$/i;
 
 function Embed({ url }: { url: string }) {
+  const [loaded, setLoaded] = useState(false);
   const youtube = url.match(/(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/)([\w-]{11})/);
-  if (youtube) {
+  const vimeo = youtube ? null : url.match(/vimeo\.com\/(\d+)/);
+
+  if (youtube || vimeo) {
+    const src = youtube
+      ? `https://www.youtube.com/embed/${youtube[1]}`
+      : `https://player.vimeo.com/video/${vimeo![1]}`;
+    // The player is a separate page that can weigh a megabyte or more. On a slow
+    // connection it must never load until the person actually asks for it.
+    if (!loaded) {
+      return (
+        <button type="button" className="video-facade" onClick={() => setLoaded(true)}>
+          <span className="video-facade-play" aria-hidden="true">
+            ▶
+          </span>
+          <span className="video-facade-text">
+            <strong>Tap to play</strong>
+            <span className="muted small">
+              The player loads only when you press it — nothing is downloaded before that.
+            </span>
+          </span>
+        </button>
+      );
+    }
     return (
       <iframe
-        src={`https://www.youtube.com/embed/${youtube[1]}`}
-        title="YouTube video"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; picture-in-picture"
+        src={src}
+        title={youtube ? 'YouTube video' : 'Vimeo video'}
+        allow={
+          youtube
+            ? 'accelerometer; autoplay; clipboard-write; encrypted-media; picture-in-picture'
+            : 'autoplay; fullscreen; picture-in-picture'
+        }
         allowFullScreen
       />
     );
   }
-  const vimeo = url.match(/vimeo\.com\/(\d+)/);
-  if (vimeo) {
-    return (
-      <iframe
-        src={`https://player.vimeo.com/video/${vimeo[1]}`}
-        title="Vimeo video"
-        allow="autoplay; fullscreen; picture-in-picture"
-        allowFullScreen
-      />
-    );
-  }
-  return <video controls src={url} />;
+  return <video controls preload="none" src={url} />;
 }
 
 /**
@@ -152,7 +168,8 @@ export function Videos({ videos, readOnly, locked, onAdd, onRemove, onViolation 
       )}
       {error && <div className="chat-error">{error}</div>}
       <div className="muted small spaced-bottom">
-        Uploaded files play in this session only. Links are saved and filtered.
+        Uploaded files play in this session only. Links are saved and filtered. Video players load
+        only when you press them.
       </div>
       {videos.map((video) => (
         <div key={video.id} className="video-block">
@@ -174,7 +191,7 @@ export function Videos({ videos, readOnly, locked, onAdd, onRemove, onViolation 
       ))}
       {clips.map((clip) => (
         <div key={clip.id} className="video-block">
-          <video controls src={clip.url} />
+          <video controls preload="none" src={clip.url} />
           <div className="muted small truncate video-meta">{clip.name} · this session only</div>
         </div>
       ))}

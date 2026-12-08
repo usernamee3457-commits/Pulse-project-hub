@@ -9,6 +9,13 @@ import {
   requestNotifications,
   setNotificationsEnabled,
 } from '../lib/notifications';
+import {
+  describeConnection,
+  readLiteSetting,
+  useLite,
+  writeLiteSetting,
+  type LiteSetting,
+} from '../lib/lite';
 
 export const THEMES: { id: string; label: string }[] = [
   { id: 'minimalist', label: 'Minimalist' },
@@ -242,6 +249,45 @@ export function DataPanel({
             ? "Stored on this app's own server, so every device sees the same hub. This browser keeps a backup and restores it after a redeploy."
             : 'Stored in this browser only.'}
       </div>
+    </section>
+  );
+}
+
+/**
+ * Lets the person tell the app how much data it may use. Lite mode never removes
+ * a feature: video players still wait for a tap, and the hub simply asks the
+ * server for changes less often.
+ */
+export function ConnectionPanel() {
+  const lite = useLite();
+  const [setting, setSetting] = useState<LiteSetting>(readLiteSetting);
+
+  function change(next: LiteSetting) {
+    writeLiteSetting(next);
+    setSetting(next);
+  }
+
+  return (
+    <section className="card">
+      <h2>Connection</h2>
+      <label className="muted small" htmlFor="lite-mode">
+        Data usage
+      </label>
+      <select
+        id="lite-mode"
+        value={setting}
+        onChange={(event) => change(event.target.value as LiteSetting)}
+      >
+        <option value="auto">Automatic</option>
+        <option value="on">Lite — save data</option>
+        <option value="off">Full</option>
+      </select>
+      <div className="muted small spaced-top">
+        {lite
+          ? 'Lite mode is on: the hub checks for changes every 15 seconds instead of every 5, and video players wait for a tap.'
+          : 'Full mode: the hub checks for changes every 5 seconds. Video players still wait for a tap.'}
+      </div>
+      <div className="muted small spaced-top">{describeConnection()}</div>
     </section>
   );
 }

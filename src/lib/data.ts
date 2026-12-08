@@ -1,6 +1,7 @@
 import { supabase, cloudConfigured } from './supabase';
 import type { HubData, Message, NewTask, Priority, StorageMode, Task, VideoLink } from './types';
 import { dayOffset } from './date';
+import { pollIntervalMs } from './lite';
 
 /**
  * Where the hub's tasks, chat and video links live.
@@ -24,7 +25,7 @@ export function currentMode(): StorageMode {
 const LS_KEY = 'pulse_hub_v1';
 /** Last snapshot this browser saw from the shared store (safety net, not the source of truth). */
 const MIRROR_KEY = 'pulse_hub_mirror_v1';
-const POLL_MS = 5000;
+const POLL_FALLBACK_MS = 5000;
 
 const listeners = new Set<() => void>();
 function emit() {
@@ -672,7 +673,7 @@ export function subscribeToChanges(onChange: () => void): () => void {
         .catch(() => {
           /* keep what is on screen; a failed save shows its own error */
         });
-    }, POLL_MS);
+    }, pollIntervalMs() || POLL_FALLBACK_MS);
   }
 
   return () => {
