@@ -38,8 +38,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   name       TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 160),
   owner      TEXT NOT NULL DEFAULT 'Unassigned' CHECK (length(owner) BETWEEN 1 AND 80),
   due        TEXT NOT NULL DEFAULT '' CHECK (
-               due = ''
-               OR (due GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(due) = due)
+               due = '' OR (date(due) IS NOT NULL AND date(due) = due)
              ),
   priority   TEXT NOT NULL DEFAULT 'Medium' CHECK (priority IN ('High','Medium','Low')),
   done       INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0,1)),
