@@ -237,33 +237,22 @@ create policy "pulse_safety_events_insert" on public.pulse_safety_events
 --     change made on one device appears on the others without a refresh.
 -- ---------------------------------------------------------------------------
 do $$
+declare
+  t text;
 begin
-  alter publication supabase_realtime add table public.pulse_tasks;
-exception when duplicate_object then null;
-end $$;
-
-do $$
-begin
-  alter publication supabase_realtime add table public.pulse_messages;
-exception when duplicate_object then null;
-end $$;
-
-do $$
-begin
-  alter publication supabase_realtime add table public.pulse_videos;
-exception when duplicate_object then null;
-end $$;
-
-do $$
-begin
-  alter publication supabase_realtime add table public.pulse_safety;
-exception when duplicate_object then null;
-end $$;
-
-do $$
-begin
-  alter publication supabase_realtime add table public.pulse_safety_events;
-exception when duplicate_object then null;
+  if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    return;
+  end if;
+  for t in
+    select unnest(array[
+      'pulse_tasks', 'pulse_messages', 'pulse_videos', 'pulse_safety', 'pulse_safety_events'
+    ])
+  loop
+    begin
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    exception when duplicate_object then null;
+    end;
+  end loop;
 end $$;
 
 -- ---------------------------------------------------------------------------
