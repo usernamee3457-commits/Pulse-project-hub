@@ -22,6 +22,8 @@ export function currentMode(): StorageMode {
 }
 
 const LS_KEY = 'pulse_hub_v1';
+/** Last snapshot this browser saw from the shared store (safety net, not the source of truth). */
+const MIRROR_KEY = 'pulse_hub_mirror_v1';
 const POLL_MS = 5000;
 
 const listeners = new Set<() => void>();
@@ -136,6 +138,36 @@ function normalizeHub(input: Partial<HubData> | null | undefined): HubData {
   };
 }
 
+function hasRows(data: HubData | null | undefined): boolean {
+  return Boolean(data && (data.tasks.length || data.messages.length || data.videos.length));
+}
+
+/**
+ * Keeps a copy of the shared snapshot in this browser so a redeploy — which
+ * recreates the container and empties the server store — cannot wipe the hub
+ * for good. It is cleared whenever the shared snapshot is emptied on purpose,
+ * so a reset is never resurrected.
+ */
+function writeMirror(data: HubData) {
+  try {
+    if (hasRows(data)) localStorage.setItem(MIRROR_KEY, JSON.stringify(data));
+    else localStorage.removeItem(MIRROR_KEY);
+  } catch {
+    /* storage may be full or blocked; the mirror is only a safety net */
+  }
+}
+
+function readMirror(): HubData | null {
+  try {
+    const raw = localStorage.getItem(MIRROR_KEY);
+    if (!raw) return null;
+    const parsed = normalizeHub(JSON.parse(raw) as Partial<HubData>);
+    return hasRows(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function localMutate(mutate: (data: HubData) => void) {
   const data = readLocal();
   mutate(data);
@@ -187,9 +219,6 @@ async function migrateExistingData(
     alreadyDone = false;
   }
   if (alreadyDone) return false;
-
-  const hasRows = (data: HubData | null) =>
-    Boolean(data && (data.tasks.length || data.messages.length || data.videos.length));
 
   let source: HubData | null = null;
   try {
@@ -291,7 +320,9 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 async function serverLoad(): Promise<HubData> {
   const payload = await requestJson<HubPayload>('/api/hub');
   serverRevision = Number(payload.revision) || 0;
-  return normalizeHub(payload);
+  const data = normalizeHub(payload);
+  writeMirror(data);
+  return data;
 }
 
 /**
@@ -366,7 +397,23 @@ export async function loadData(): Promise<HubData> {
   }
   if (mode === 'local') return readLocal();
   try {
-    return await serverLoad();
+    const data = await serverLoad();
+    // Revision 1 means this server instance has never stored anything — a fresh
+    // container after a redeploy. Put this browser's backup back so a deploy
+    // does not silently empty the hub.
+    if (!hasRows(data) && serverRevision <= 1) {
+      const mirror = readMirror();
+      if (mirror) {
+        await serverMutate((target) => {
+          if (hasRows(target)) return;
+          target.tasks = mirror.tasks;
+          target.messages = mirror.messages;
+          target.videos = mirror.videos;
+        });
+        return await serverLoad();
+      }
+    }
+    return data;
   } catch (error) {
     // The request may have downgraded the mode to `local` (static host).
     if (currentMode() === 'local') return readLocal();
