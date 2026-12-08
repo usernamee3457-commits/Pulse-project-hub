@@ -130,7 +130,7 @@ function writeLocal(data: HubData) {
   emit();
 }
 
-function normalizeHub(input: Partial<HubData> | null | undefined): HubData {
+export function normalizeHub(input: Partial<HubData> | null | undefined): HubData {
   return {
     tasks: Array.isArray(input?.tasks) ? (input.tasks as Task[]) : [],
     messages: Array.isArray(input?.messages) ? (input.messages as Message[]) : [],
@@ -583,6 +583,61 @@ export async function clearAll(): Promise<void> {
     data.tasks = [];
     data.messages = [];
     data.videos = [];
+  });
+}
+
+/**
+ * Replaces the entire hub with a restored backup (Data → Import backup).
+ * Reuses the same storage modes as every other write, so a restore lands
+ * wherever the hub currently lives.
+ */
+export async function replaceAll(next: HubData): Promise<void> {
+  const sb = supabase;
+  if (mode === 'cloud' && sb) {
+    const cleared = await Promise.all([
+      sb.from('pulse_tasks').delete().not('id', 'is', null),
+      sb.from('pulse_messages').delete().not('id', 'is', null),
+      sb.from('pulse_videos').delete().not('id', 'is', null),
+    ]);
+    const clearError = cleared.find((r) => r.error)?.error;
+    if (clearError) throw new Error(clearError.message);
+
+    if (next.tasks.length) {
+      const { error } = await sb.from('pulse_tasks').insert(
+        next.tasks.map((task) => ({
+          name: task.name,
+          owner: task.owner,
+          due_date: task.due,
+          priority: task.priority,
+          done: task.done,
+        })),
+      );
+      if (error) throw new Error(error.message);
+    }
+    if (next.messages.length) {
+      const { error } = await sb
+        .from('pulse_messages')
+        .insert(next.messages.map((message) => ({ author: message.author, body: message.body })));
+      if (error) throw new Error(error.message);
+    }
+    if (next.videos.length) {
+      const { error } = await sb
+        .from('pulse_videos')
+        .insert(next.videos.map((video) => ({ url: video.url })));
+      if (error) throw new Error(error.message);
+    }
+    emit();
+    return;
+  }
+  if (mode === 'local') {
+    writeLocal(next);
+    emit();
+    return;
+  }
+  await serverMutate((data) => {
+    data.tasks = next.tasks;
+    data.messages = next.messages;
+    data.videos = next.videos;
   });
 }
 

@@ -8,6 +8,7 @@ import {
   deleteTask,
   deleteVideo,
   loadData,
+  replaceAll,
   setTaskDone,
   subscribeToChanges,
 } from './data';
@@ -23,6 +24,7 @@ export interface HubActions {
   addVideo: (url: string) => Promise<void>;
   removeVideo: (id: string) => Promise<void>;
   reset: () => Promise<void>;
+  importData: (data: HubData) => Promise<void>;
   refresh: () => void;
 }
 
@@ -95,6 +97,7 @@ export function useHub(): HubState {
       addVideo: (url) => run(() => addVideo(url)),
       removeVideo: (id) => run(() => deleteVideo(id)),
       reset: () => run(() => clearAll()),
+      importData: (next) => run(() => replaceAll(next)),
       refresh,
     }),
     [run, refresh],
