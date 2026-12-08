@@ -248,8 +248,25 @@ async function serverMutate(mutate: (data: HubData) => void): Promise<void> {
 /* Reads and writes                                                    */
 /* ------------------------------------------------------------------ */
 
+/** Set when the Supabase project is configured but unusable (missing tables, RLS). */
+let cloudFailure: string | null = null;
+
+export function cloudFailureReason(): string | null {
+  return cloudFailure;
+}
+
 export async function loadData(): Promise<HubData> {
-  if (mode === 'cloud') return loadCloud();
+  if (mode === 'cloud') {
+    try {
+      return await loadCloud();
+    } catch (err) {
+      // The keys are present but the project cannot serve the hub (for example
+      // the tables were never created). Degrade to the app server store so the
+      // hub keeps working instead of showing an empty, broken board.
+      cloudFailure = err instanceof Error ? err.message : 'The shared database is unreachable.';
+      mode = 'server';
+    }
+  }
   if (mode === 'local') return readLocal();
   try {
     return await serverLoad();
