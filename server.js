@@ -357,25 +357,35 @@ function sanitizeVideos(input) {
     .filter((video) => video.url.length > 0);
 }
 
-async function loadHub() {
-  if (hubStore) return hubStore;
-  try {
-    const parsed = JSON.parse(await readFile(HUB_FILE, 'utf8'));
-    hubStore = {
-      tasks: sanitizeTasks(parsed.tasks),
-      messages: sanitizeMessages(parsed.messages),
-      videos: sanitizeVideos(parsed.videos),
-      revision: asCount(parsed.revision, Number.MAX_SAFE_INTEGER) || 1,
-    };
-  } catch {
-    hubStore = { tasks: [], messages: [], videos: [], revision: 1 };
-  }
-  return hubStore;
-}
-
 async function handleHubApi(req, res, url) {
-  if (url.pathname !== '/api/hub') return false;
-  const current = await loadHub();
+  const { pathname } = url;
+
+  /* Read-only windows onto the database: the overview counts, and a search over
+     chat that uses the full-text index instead of scanning every message. */
+  if (pathname === '/api/stats' || pathname === '/api/search') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { allow: 'GET' });
+      res.end('Method Not Allowed');
+      return true;
+    }
+    if (rateLimit(req, 'read')) {
+      sendJson(res, 429, { error: 'too many requests' });
+      return true;
+    }
+    if (pathname === '/api/stats') {
+      sendJson(res, 200, db.stats());
+      return true;
+    }
+    const query = url.searchParams.get('q') || '';
+    sendJson(res, 200, {
+      query,
+      results: db.searchMessages(query, url.searchParams.get('limit')),
+    });
+    return true;
+  }
+
+  if (pathname !== '/api/hub') return false;
+  const current = db.readHub();
 
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (rateLimit(req, 'read')) {
@@ -410,12 +420,17 @@ async function handleHubApi(req, res, url) {
     return true;
   }
 
-  current.tasks = sanitizeTasks(body.tasks);
-  current.messages = sanitizeMessages(body.messages);
-  current.videos = sanitizeVideos(body.videos);
-  current.revision += 1;
-  await persistHub();
-  sendJson(res, 200, current);
+  try {
+    const saved = db.writeHub({
+      tasks: sanitizeTasks(body.tasks),
+      messages: sanitizeMessages(body.messages),
+      videos: sanitizeVideos(body.videos),
+    });
+    sendJson(res, 200, saved);
+  } catch (error) {
+    console.error('hub write rejected:', error instanceof Error ? error.message : error);
+    sendJson(res, 400, { error: 'that data could not be saved', ...db.readHub() });
+  }
   return true;
 }
 
